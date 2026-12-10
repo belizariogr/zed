@@ -2029,7 +2029,11 @@ impl SerializableItem for TerminalView {
         }
 
         let workspace_id = self.workspace_id?;
-        let cwd = terminal.working_directory();
+        // An empty cwd means it could not be determined; saving it would make the
+        // restored terminal start in the project root instead of its last directory.
+        let cwd = terminal
+            .working_directory()
+            .filter(|cwd| !cwd.as_os_str().is_empty());
         let custom_title = self.custom_title.clone();
         self.needs_serialize = false;
 
