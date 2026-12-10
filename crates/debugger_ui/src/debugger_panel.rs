@@ -266,6 +266,7 @@ impl DebugPanel {
         let quirks = SessionQuirks {
             compact: adapter.compact_child_session(),
             prefer_thread_name: adapter.prefer_thread_name(),
+            ..Default::default()
         };
         let session = dap_store.update(cx, |dap_store, cx| {
             dap_store.new_session(
@@ -1505,7 +1506,7 @@ async fn register_session_inner(
                 SessionStateEvent::Restart => {
                     this.handle_restart_request(session.clone(), window, cx);
                 }
-                SessionStateEvent::Shutdown { .. } => {
+                SessionStateEvent::Shutdown(_) => {
                     cx.defer_in(window, DebugPanel::close_after_session_end);
                 }
                 SessionStateEvent::SpawnChildSession { request } => {
@@ -1634,7 +1635,7 @@ impl Panel for DebugPanel {
             self.sessions_with_children.keys().for_each(|session_item| {
                 session_item.update(cx, |item, cx| {
                     item.running_state()
-                        .update(cx, |state, cx| state.invert_axies(cx))
+                        .update(cx, |state, _| state.invert_axies())
                 })
             });
         }

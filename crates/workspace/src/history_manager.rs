@@ -21,6 +21,9 @@ pub struct HistoryManager {
     /// The history of workspaces that have been opened in the past, in reverse order.
     /// The most recent workspace is at the end of the vector.
     history: Vec<HistoryManagerEntry>,
+    // GPUI's test platform drops recent documents, so tests read them from here.
+    #[cfg(test)]
+    recent_documents: Vec<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -37,7 +40,18 @@ impl HistoryManager {
     fn new() -> Self {
         Self {
             history: Vec::new(),
+            #[cfg(test)]
+            recent_documents: Vec::new(),
         }
+    }
+
+    fn add_recent_document(&mut self, path: &std::path::Path, cx: &App) {
+        #[cfg(test)]
+        {
+            self.recent_documents.retain(|recent| recent != path);
+            self.recent_documents.push(path.to_path_buf());
+        }
+        cx.add_recent_document(path);
     }
 
     fn init(this: Entity<HistoryManager>, fs: Arc<dyn Fs>, cx: &App) {
@@ -83,10 +97,13 @@ impl HistoryManager {
         history.retain(|entry| !self.history.iter().any(|opened| opened.id == entry.id));
         history.append(&mut self.history);
         self.history = history;
-        for entry in &self.history {
-            for path in &entry.path {
-                cx.add_recent_document(path);
-            }
+        let paths = self
+            .history
+            .iter()
+            .flat_map(|entry| entry.path.iter().cloned())
+            .collect::<Vec<_>>();
+        for path in &paths {
+            self.add_recent_document(path, cx);
         }
         self.update_jump_list(cx);
     }
@@ -101,7 +118,7 @@ impl HistoryManager {
             self.history.remove(pos);
         }
         for path in &entry.path {
-            cx.add_recent_document(path);
+            self.add_recent_document(path, cx);
         }
         self.history.push(entry);
         self.update_jump_list(cx);
@@ -182,14 +199,17 @@ mod tests {
             manager.update_history(WorkspaceId(2), entry(2, &frontend), cx);
         });
         assert_eq!(
-            cx.recent_documents(),
+            manager.read_with(cx, |manager, _| manager.recent_documents.clone()),
             vec![backend.clone(), frontend.clone()]
         );
 
         manager.update(cx, |manager, cx| {
             manager.update_history(WorkspaceId(1), entry(1, &backend), cx);
         });
-        assert_eq!(cx.recent_documents(), vec![frontend, backend]);
+        assert_eq!(
+            manager.read_with(cx, |manager, _| manager.recent_documents.clone()),
+            vec![frontend, backend]
+        );
     }
 
     #[gpui::test]
@@ -216,7 +236,10 @@ mod tests {
             );
         });
 
-        assert_eq!(cx.recent_documents(), vec![other, backend, frontend]);
+        assert_eq!(
+            manager.read_with(cx, |manager, _| manager.recent_documents.clone()),
+            vec![other, backend, frontend]
+        );
     }
 
     #[gpui::test]
@@ -260,7 +283,13 @@ mod tests {
         cx.update(|cx| init(fs, cx));
         cx.run_until_parked();
 
-        let mut recent_documents = cx.recent_documents();
+        let mut recent_documents = cx.update(|cx| {
+            HistoryManager::global(cx)
+                .expect("history manager should be initialized")
+                .read(cx)
+                .recent_documents
+                .clone()
+        });
         recent_documents.sort();
         assert_eq!(recent_documents, paths);
     }

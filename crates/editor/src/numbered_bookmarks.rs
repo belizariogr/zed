@@ -159,12 +159,12 @@ impl Editor {
         } else {
             Vec::new()
         };
-        window.set_system_hotkeys_to_suppress(&hotkeys);
+        crate::system_hotkeys::set_window_system_hotkeys(window, hotkeys, cx);
     }
 
-    pub(crate) fn release_numbered_bookmark_hotkeys(&self, window: &mut Window) {
+    pub(crate) fn release_numbered_bookmark_hotkeys(&self, window: &mut Window, cx: &mut App) {
         if cfg!(target_os = "macos") && self.bookmark_store.is_some() {
-            window.set_system_hotkeys_to_suppress(&[]);
+            crate::system_hotkeys::set_window_system_hotkeys(window, Vec::new(), cx);
         }
     }
 

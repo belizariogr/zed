@@ -1034,9 +1034,7 @@ impl DebugDelegate {
                 .debug_panel
                 .update(cx, |debug_panel, cx| {
                     let project = debug_panel.project().read(cx);
-                    let worktrees: Vec<_> = project.visible_worktrees(cx).collect();
-
-                    let mut path = if worktrees.len() > 1
+                    let mut path = if project.visible_worktrees(cx).count() > 1
                         && let Some(worktree) = project.worktree_for_id(*worktree_id, cx)
                     {
                         worktree
@@ -1297,7 +1295,7 @@ impl PickerDelegate for DebugDelegate {
                         let index = delegate
                             .matches
                             .partition_point(|matching_task| matching_task.candidate_id <= index);
-                        Some(index).and_then(|index| (index != 0).then(|| index - 1))
+                        (index != 0).then(|| index - 1)
                     });
 
                     if delegate.matches.is_empty() {

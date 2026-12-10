@@ -24,7 +24,11 @@ impl BunDebugAdapter {
             .join("bun_inspector.js")
     }
 
-    async fn installed_adapter_path(&self, delegate: &Arc<dyn DapDelegate>) -> Result<PathBuf> {
+    async fn installed_adapter_path(
+        &self,
+        delegate: &Arc<dyn DapDelegate>,
+        cx: &mut AsyncApp,
+    ) -> Result<PathBuf> {
         self.adapter_path
             .get_or_try_init(|| async {
                 let directory = paths::debug_adapters_dir().join(Self::ADAPTER_NAME);
@@ -37,14 +41,35 @@ impl BunDebugAdapter {
 
                 delegate
                     .output_to_console("Checking latest version of Bun debug adapter...".into());
-                let node_runtime = delegate.node_runtime();
+                let node_runtime = delegate.managed_resources();
+                let bill = managed_resources::ResourceExecutionBill {
+                    root: managed_resources::ExecutionBillRoot::Debugger {
+                        name: Self::ADAPTER_NAME.into(),
+                    },
+                    reasoning: vec!["Set up the Bun debug adapter".into()],
+                    source: delegate.resource_permission_source(),
+                };
                 let installation = async {
-                    let version = node_runtime
-                        .npm_package_latest_version(Self::PACKAGE_NAME)
-                        .await?;
-                    let installed_version = node_runtime
-                        .npm_package_installed_version(&directory, Self::PACKAGE_NAME)
-                        .await?;
+                    let version =
+                        managed_resources::ManagedResourceStore::execute::<node_runtime::Npm, _>(
+                            &node_runtime,
+                            "node".into(),
+                            node_runtime::LatestNpmPackageVersion {
+                                package: Self::PACKAGE_NAME.into(),
+                                requirement: None,
+                            },
+                            bill.clone(),
+                            cx,
+                        )
+                        .await??;
+                    let installed_version = managed_resources::ManagedResourceStore::acquire::<
+                        node_runtime::Npm,
+                    >(
+                        &node_runtime, "node".into(), bill.clone(), cx
+                    )
+                    .await?
+                    .installed_package_version(&directory, Self::PACKAGE_NAME)
+                    .await?;
                     if installed_version.is_none_or(|installed_version| installed_version < version)
                         || delegate.fs().metadata(&adapter_path).await?.is_none()
                     {
@@ -52,12 +77,17 @@ impl BunDebugAdapter {
                             "Installing Bun debug adapter {}...",
                             version
                         ));
-                        node_runtime
-                            .npm_install_packages(
-                                &directory,
-                                &[(Self::PACKAGE_NAME, &version.to_string())],
-                            )
-                            .await?;
+                        managed_resources::ManagedResourceStore::execute::<node_runtime::Npm, _>(
+                            &node_runtime,
+                            "node".into(),
+                            node_runtime::InstallNpmPackages {
+                                directory: directory.clone(),
+                                packages: vec![(Self::PACKAGE_NAME.into(), version.to_string())],
+                            },
+                            bill.clone(),
+                            cx,
+                        )
+                        .await??;
                     }
                     anyhow::Ok(())
                 }
@@ -205,7 +235,7 @@ impl DebugAdapter for BunDebugAdapter {
         user_installed_path: Option<PathBuf>,
         user_args: Option<Vec<String>>,
         user_env: Option<HashMap<String, String>>,
-        _: &mut AsyncApp,
+        cx: &mut AsyncApp,
     ) -> Result<DebugAdapterBinary> {
         let request = self.request_kind(&task_definition.config).await?;
         if let Some(connection) = task_definition.tcp_connection.clone() {
@@ -223,6 +253,7 @@ impl DebugAdapter for BunDebugAdapter {
                     host,
                     port,
                     timeout,
+                    stdio_proxy: None,
                 }),
                 request_args: StartDebuggingRequestArguments {
                     configuration: Self::configuration(
@@ -261,7 +292,7 @@ impl DebugAdapter for BunDebugAdapter {
                 user_args.unwrap_or_default(),
             )
         } else {
-            let adapter_path = self.installed_adapter_path(delegate).await?;
+            let adapter_path = self.installed_adapter_path(delegate, cx).await?;
             let mut arguments = vec![
                 "--preload".into(),
                 Self::inspector_preload_path()

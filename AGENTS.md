@@ -147,7 +147,6 @@ When an agent opens or updates a pull request, it must:
 - Use one bullet under `Release Notes:`:
   - `- Added ...`, `- Fixed ...`, or `- Improved ...` for user-facing changes, or
   - `- N/A` for docs-only and other non-user-facing changes.
-- Changes to `gpui` (including its benchmark and test harnesses) must have a bullet prefixed with `[GPUI]` describing the improvement even when nothing is user-facing in Zed itself, since GPUI is consumed as a library (CI enforces this), for example `- [GPUI] Improved benchmarks to report retired CPU instructions alongside wall time on Linux`.
 - Format release notes exactly with a blank line after the heading, for example:
 
 ```
@@ -159,10 +158,7 @@ Release Notes:
 # Crash Investigation
 
 ## Sentry Integration
-- Crash investigation prompts: `.factory/prompts/crash/investigate.md`
-- Crash fix prompts: `.factory/prompts/crash/fix.md`
 - Fetch crash reports: `script/sentry-fetch <issue-id>`
-- Generate investigation prompt from crash: `script/crash-to-prompt <issue-id>`
 
 # Rules Hygiene
 
@@ -225,7 +221,7 @@ Newest first. Hashes may change if history is rewritten; match by message/intent
 | Match by summary | Add Close Panel button to the terminal panel | Always-visible Close Panel icon in the terminal tab bar (divider only when New/Split/Zoom are shown), emitting `PanelEvent::Close` so the dock closes regardless of left/bottom/right position; preserve existing New/Split/Zoom focus-only controls (`terminal_view` terminal_panel). |
 | Match by summary | Add debugger console clearing | Right-click Clear Console and `console::ClearConsole`, clearing output and ANSI highlights without replaying pending output; preserve the debug session, watches, query input/history, and subsequent output (`debugger_ui` console). |
 | Match by summary | Preview individual file diffs from the Git panel | Default `file_diff` single-click preview replaces the previous preview; double-click and edits keep the tab open; Single Click Action in Panels > Git Panel selects Uncommitted Changes, File Diff, or Open File; preserve explicit click/preview settings, unsaved edits in shared buffers, and deduplication during rapid/concurrent opens (`git_ui` panel/solo_diff_view, settings/settings_ui). |
-| Match by summary | Add Delphi-style numbered bookmarks | Toggle/jump 0–9, list, clear, gutter badges to the left of breakpoints, workspace persistence, optional `.vscode/numbered-bookmarks.json`, and disabling macOS symbolic hotkeys while focused so cmd-shift-N is not stolen by screenshots (`editor`, `project` bookmark_store, `gpui_macos`, settings/keymaps). |
+| Match by summary | Add Delphi-style numbered bookmarks | Toggle/jump 0–9, list, clear, gutter badges to the left of breakpoints, workspace persistence, optional `.vscode/numbered-bookmarks.json`, and disabling macOS symbolic hotkeys while focused so cmd-shift-N is not stolen by screenshots (`editor`, `project` bookmark_store, settings/keymaps). The suppression lives in `editor` `system_hotkeys` (SkyLight `CGS*SymbolicHotKey*` via dlopen, driven by window activation, restored on quit and after crashes); GPUI comes from upstream's git repository and must not be patched for it. |
 | Match by summary | Navigate browser launches after the page debugger is configured | Open the URL from `launch.json` after binding and configuring the browser page's child session, avoiding a cached service worker deadlock while preserving breakpoints, URL filters, browser profiles, and lifecycle cleanup; keep the real `url` and set `skipNavigateForTest` rather than replacing `url` with `about:blank`, since js-debug's own post-launch `Page.navigate` would otherwise race Zed's navigation and sometimes leave the tab on about:blank (`dap_adapters` javascript, `project` debugger session). |
 | Match by summary | Allow adding watch expressions without an active debug session | Always enable add-watch controls, show Variables before starting debug, retain watch expressions in the project's DAP store across sessions, and evaluate them when a stack frame becomes available (`debugger_ui`, `project` debugger session/dap_store). |
 | Match by summary | Add a macOS build and install script | `script/install-macos` builds the fork in release mode as stable by default, preserves macOS bundle icons and document associations, and installs the app and CLI. |
