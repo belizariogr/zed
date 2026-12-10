@@ -175,18 +175,37 @@ impl PtyProcessInfo {
     }
 
     fn load(&self) -> Option<ProcessInfo> {
-        let process = self.refresh()?;
-        let cwd = process.cwd().map_or(PathBuf::new(), |p| p.to_owned());
-
-        let info = ProcessInfo {
-            name: process.name().to_str()?.to_owned(),
-            cwd,
-            argv: process
-                .cmd()
-                .iter()
-                .filter_map(|s| s.to_str().map(ToOwned::to_owned))
-                .collect(),
+        let (name, foreground_cwd, argv) = {
+            let process = self.refresh()?;
+            (
+                process.name().to_str()?.to_owned(),
+                process.cwd().map(ToOwned::to_owned),
+                process
+                    .cmd()
+                    .iter()
+                    .filter_map(|s| s.to_str().map(ToOwned::to_owned))
+                    .collect(),
+            )
         };
+        // The foreground process's cwd is unreadable when it is non-dumpable
+        // (e.g. `bun dev` on Linux) or a zombie. Reporting an empty cwd then would
+        // overwrite the persisted terminal directory, so fall back to the shell's
+        // cwd, and to the last known one.
+        let cwd = foreground_cwd
+            .or_else(|| {
+                self.get_child()
+                    .and_then(|shell| shell.cwd().map(ToOwned::to_owned))
+            })
+            .or_else(|| {
+                self.current
+                    .read()
+                    .as_ref()
+                    .map(|previous| previous.cwd.clone())
+                    .filter(|previous_cwd| !previous_cwd.as_os_str().is_empty())
+            })
+            .unwrap_or_default();
+
+        let info = ProcessInfo { name, cwd, argv };
         *self.current.write() = Some(info.clone());
         Some(info)
     }
@@ -288,5 +307,35 @@ mod tests {
             churned_len <= 2,
             "foreground process churn retained {churned_len} process entries"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test needs a real child process and may block"
+    )]
+    fn unreadable_cwd_keeps_last_known_cwd() {
+        let mut info = PtyProcessInfo::new(ProcessIdGetter::new(-1, std::process::id()));
+        let known_cwd = info.load_for_test().expect("failed to load own process").cwd;
+        assert!(!known_cwd.as_os_str().is_empty());
+
+        // A zombie's `/proc/<pid>/cwd` cannot be read, like a non-dumpable process's.
+        let mut child = std::process::Command::new("true")
+            .spawn()
+            .expect("failed to spawn child process");
+        let zombie_pid = child.id();
+        while std::fs::read_to_string(format!("/proc/{zombie_pid}/stat"))
+            .is_ok_and(|stat| !stat.contains(") Z "))
+        {
+            std::thread::yield_now();
+        }
+        assert!(std::fs::read_link(format!("/proc/{zombie_pid}/cwd")).is_err());
+
+        info.pid_getter = ProcessIdGetter::new(-1, zombie_pid);
+        let zombie_info = info.load_for_test().expect("failed to load zombie process");
+        assert_eq!(zombie_info.cwd, known_cwd);
+
+        child.wait().expect("failed to wait for child process");
     }
 }
