@@ -134,7 +134,14 @@ class RaisedBreakpoint(gdb.Breakpoint):
             STATE.reported = exception.instance
             return False
         unhandled = STATE.unhandled_breakpoint
-        if unhandled is not None and unhandled.is_valid() and BACKEND.has_exception_handler() is False:
+        # Inferior calls from Breakpoint.stop() hang or drop raises when more than one thread is running.
+        many_threads = len(gdb.selected_inferior().threads()) > 1
+        if (
+            unhandled is not None
+            and unhandled.is_valid()
+            and not many_threads
+            and BACKEND.has_exception_handler() is False
+        ):
             # Stop here and not where the runtime library gives up: the `finally` blocks have unwound the stack
             # by then.
             exception.is_unhandled = True

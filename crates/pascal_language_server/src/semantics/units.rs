@@ -414,19 +414,18 @@ fn collect_enumeration_values(
         TypeKind::File {
             element: Some(element),
         } => collect_enumeration_values(tree, *element, names, depth + 1),
-        TypeKind::Structure(structure)
-            if matches!(
-                structure.kind,
-                StructureKind::Record | StructureKind::Object
-            ) =>
-        {
+        TypeKind::Structure(structure) => {
             for member in &structure.members {
-                if let Some(DeclarationKind::Variable(variable)) = tree
+                let ty = match tree
                     .declarations
                     .get(*member)
                     .map(|declaration| &declaration.kind)
-                    && let Some(ty) = variable.ty
                 {
+                    Some(DeclarationKind::Variable(variable)) => variable.ty,
+                    Some(DeclarationKind::Type(ty)) => ty.definition,
+                    _ => None,
+                };
+                if let Some(ty) = ty {
                     collect_enumeration_values(tree, ty, names, depth + 1);
                 }
             }

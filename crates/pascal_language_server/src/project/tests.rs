@@ -229,11 +229,11 @@ impl Fixture {
     }
 
     fn model(&self) -> ProjectModel {
-        ProjectModel::load(
-            self.settings.clone(),
-            vec![self.path("work")],
-            SystemEnvironment::isolated(self.directory.path()),
-        )
+        self.model_with(SystemEnvironment::isolated(self.directory.path()))
+    }
+
+    fn model_with(&self, environment: SystemEnvironment) -> ProjectModel {
+        ProjectModel::load(self.settings.clone(), vec![self.path("work")], environment)
     }
 
     fn context(&self, model: &ProjectModel, file: &str) -> Arc<CompilationContext> {
@@ -1038,5 +1038,282 @@ fn installed_units_have_sources() -> anyhow::Result<()> {
     .filter_map(|(is_missing, name)| is_missing.then_some(name))
     .collect();
     assert_eq!(missing, Vec::<&String>::new());
+    Ok(())
+}
+
+#[test]
+fn project_compiler_checks_reach_ifopt() -> io::Result<()> {
+    let fixture = Fixture::new(&[
+        (
+            "work/checked/checked.lpr",
+            "program checked;\n{$IFOPT R+}uses SysUtils;{$ENDIF}\nbegin end.",
+        ),
+        (
+            "work/checked/checked.lpi",
+            r#"<CONFIG><ProjectOptions><Version Value="12"/>
+           <Units><Unit><Filename Value="checked.lpr"/><IsPartOfProject Value="True"/></Unit></Units>
+           </ProjectOptions>
+           <CompilerOptions><Version Value="11"/>
+           <CodeGeneration><Checks><RangeChecks Value="True"/></Checks></CodeGeneration>
+           </CompilerOptions></CONFIG>"#,
+        ),
+    ])?;
+    let model = fixture.model();
+    let context = fixture.context(&model, "work/checked/checked.lpr");
+    assert!(
+        context
+            .settings
+            .letter_switches
+            .iter()
+            .any(|&(letter, enabled)| letter == 'R' && enabled)
+    );
+    Ok(())
+}
+
+#[test]
+fn lazarus_session_selects_the_active_build_mode() -> io::Result<()> {
+    let fixture = Fixture::new(APPLICATION)?;
+    fixture.write(&[(
+        "work/app/app.lps",
+        r#"<CONFIG><ProjectSession><BuildModes Active="Windows"/></ProjectSession></CONFIG>"#,
+    )])?;
+    let model = fixture.model();
+    let project = model
+        .project(&fixture.path("work/app/app.lpi"))
+        .expect("the Lazarus project");
+    assert_eq!(project.build_mode, "Windows");
+    assert_eq!(project.target, Target::new("x86_64", "win64"));
+    Ok(())
+}
+
+#[test]
+fn delphi_anycpu_keeps_its_search_path_and_defines() -> io::Result<()> {
+    let fixture = Fixture::new(&[
+        (
+            "work/desk/Desk.dproj",
+            indoc! {r#"
+                <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+                  <PropertyGroup>
+                    <MainSource>Desk.dpr</MainSource>
+                    <ProjectVersion>18.4</ProjectVersion>
+                    <Config Condition="'$(Config)'==''">Debug</Config>
+                    <Platform Condition="'$(Platform)'==''">AnyCPU</Platform>
+                  </PropertyGroup>
+                  <PropertyGroup Condition="'$(Platform)'=='AnyCPU'">
+                    <DCC_UnitSearchPath>..\anycpu;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+                    <DCC_Define>ANYCPU;$(DCC_Define)</DCC_Define>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <DelphiCompile Include="$(MainSource)"><MainSource>MainSource</MainSource></DelphiCompile>
+                    <BuildConfiguration Include="Debug"><Key>Cfg_1</Key></BuildConfiguration>
+                  </ItemGroup>
+                </Project>
+            "#},
+        ),
+        ("work/desk/Desk.dpr", "program Desk;"),
+        ("work/anycpu/uAny.pas", "unit uAny;"),
+    ])?;
+    let model = fixture.model();
+    let context = fixture.context(&model, "work/desk/Desk.dpr");
+    assert!(has_define(&context, "ANYCPU"));
+    assert_eq!(
+        fixture.resolve(&context, "work/desk/Desk.dpr", "uAny"),
+        found("work/anycpu/uAny.pas", UnitOrigin::SearchPath)
+    );
+    Ok(())
+}
+
+#[test]
+fn delphi_search_paths_expand_environment_variables() -> io::Result<()> {
+    let fixture = Fixture::new(&[
+        (
+            "work/desk/Desk.dproj",
+            indoc! {r#"
+                <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+                  <PropertyGroup>
+                    <MainSource>Desk.dpr</MainSource>
+                    <Config Condition="'$(Config)'==''">Debug</Config>
+                    <Platform Condition="'$(Platform)'==''">Win32</Platform>
+                    <DCC_UnitSearchPath>$(MYLIB);$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <DelphiCompile Include="$(MainSource)"><MainSource>MainSource</MainSource></DelphiCompile>
+                    <BuildConfiguration Include="Debug"><Key>Cfg_1</Key></BuildConfiguration>
+                  </ItemGroup>
+                </Project>
+            "#},
+        ),
+        ("work/desk/Desk.dpr", "program Desk;"),
+        ("work/mylib/uLib.pas", "unit uLib;"),
+    ])?;
+    let mut environment = SystemEnvironment::isolated(fixture.directory.path());
+    environment.set_variable("MYLIB", fixture.path("work/mylib").to_string_lossy());
+    let model = fixture.model_with(environment);
+    let context = fixture.context(&model, "work/desk/Desk.dpr");
+    assert_eq!(
+        fixture.resolve(&context, "work/desk/Desk.dpr", "uLib"),
+        found("work/mylib/uLib.pas", UnitOrigin::SearchPath)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_search_path_folder_is_used_once_it_appears() -> io::Result<()> {
+    let fixture = Fixture::new(APPLICATION)?;
+    let mut model = fixture.model();
+    let program = "work/app/app.lpr";
+    let old = fixture.context(&model, program);
+    assert_eq!(fixture.resolve(&old, program, "Later"), None);
+
+    fixture.write(&[("work/app/missing/later.pas", "unit Later;")])?;
+    let changes = model.files_changed(&[(fixture.path("work/app/missing"), FileChange::Created)]);
+    assert!(changes.contexts_changed);
+    let new = fixture.context(&model, program);
+    assert_eq!(
+        fixture.resolve(&new, program, "Later"),
+        found("work/app/missing/later.pas", UnitOrigin::SearchPath)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_unit_created_in_a_search_path_is_found() -> io::Result<()> {
+    let fixture = Fixture::new(APPLICATION)?;
+    let mut model = fixture.model();
+    let program = "work/app/app.lpr";
+    let old = fixture.context(&model, program);
+    assert_eq!(fixture.resolve(&old, program, "Later"), None);
+
+    fixture.write(&[("work/app/missing/later.pas", "unit Later;")])?;
+    model.files_changed(&[(
+        fixture.path("work/app/missing/later.pas"),
+        FileChange::Created,
+    )]);
+    let new = fixture.context(&model, program);
+    assert_eq!(
+        fixture.resolve(&new, program, "Later"),
+        found("work/app/missing/later.pas", UnitOrigin::SearchPath)
+    );
+    Ok(())
+}
+
+#[test]
+fn package_unit_lists_are_part_of_the_context() -> io::Result<()> {
+    let fixture = Fixture::new(APPLICATION)?;
+    let mut model = fixture.model();
+    let program = "work/app/app.lpr";
+    let old = fixture.context(&model, program);
+    assert_eq!(fixture.resolve(&old, program, "Extra"), None);
+
+    fixture.write(&[
+        ("work/libs/charts/extra.pas", "unit Extra;"),
+        (
+            "work/libs/charts/charts.lpk",
+            r#"<CONFIG><Package Version="5"><Name Value="Charts"/>
+           <CompilerOptions><Version Value="11"/>
+           <Conditionals Value="if SrcOS='win' then
+  UnitPath := 'win'
+else
+  UnitPath := 'unix';"/>
+           </CompilerOptions>
+           <Files>
+           <Item><Filename Value="charts.pas"/><UnitName Value="charts"/></Item>
+           <Item><Filename Value="extra.pas"/><UnitName Value="Extra"/></Item>
+           </Files>
+           <UsageOptions><CustomOptions Value="-dWITH_CHARTS"/></UsageOptions>
+           </Package></CONFIG>"#,
+        ),
+    ])?;
+    let changes = model.files_changed(&[
+        (
+            fixture.path("work/libs/charts/extra.pas"),
+            FileChange::Created,
+        ),
+        (
+            fixture.path("work/libs/charts/charts.lpk"),
+            FileChange::Changed,
+        ),
+    ]);
+    assert!(changes.contexts_changed);
+    let new = fixture.context(&model, program);
+    assert_eq!(
+        fixture.resolve(&new, program, "Extra"),
+        found("work/libs/charts/extra.pas", UnitOrigin::Package)
+    );
+    Ok(())
+}
+
+#[test]
+fn option_set_changes_reload_the_delphi_project() -> io::Result<()> {
+    let fixture = Fixture::new(&[
+        (
+            "work/desk/Desk.dproj",
+            indoc! {r#"
+                <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+                  <PropertyGroup>
+                    <MainSource>Desk.dpr</MainSource>
+                    <Config Condition="'$(Config)'==''">Debug</Config>
+                    <Platform Condition="'$(Platform)'==''">Win32</Platform>
+                  </PropertyGroup>
+                  <Import Project="Desk.optset"/>
+                  <ItemGroup>
+                    <DelphiCompile Include="$(MainSource)"><MainSource>MainSource</MainSource></DelphiCompile>
+                    <BuildConfiguration Include="Debug"><Key>Cfg_1</Key></BuildConfiguration>
+                  </ItemGroup>
+                </Project>
+            "#},
+        ),
+        (
+            "work/desk/Desk.optset",
+            indoc! {r#"
+                <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+                  <PropertyGroup>
+                    <DCC_Define>FROM_OPTSET;$(DCC_Define)</DCC_Define>
+                  </PropertyGroup>
+                </Project>
+            "#},
+        ),
+        ("work/desk/Desk.dpr", "program Desk;"),
+    ])?;
+    let mut model = fixture.model();
+    let context = fixture.context(&model, "work/desk/Desk.dpr");
+    assert!(has_define(&context, "FROM_OPTSET"));
+
+    fixture.write(&[(
+        "work/desk/Desk.optset",
+        indoc! {r#"
+            <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+              <PropertyGroup>
+                <DCC_Define>CHANGED_OPTSET;$(DCC_Define)</DCC_Define>
+              </PropertyGroup>
+            </Project>
+        "#},
+    )])?;
+    let changes =
+        model.files_changed(&[(fixture.path("work/desk/Desk.optset"), FileChange::Changed)]);
+    assert!(changes.contexts_changed);
+    let context = fixture.context(&model, "work/desk/Desk.dpr");
+    assert!(has_define(&context, "CHANGED_OPTSET"));
+    assert!(!has_define(&context, "FROM_OPTSET"));
+    Ok(())
+}
+
+#[test]
+fn deleting_the_project_file_restores_the_program() -> io::Result<()> {
+    let fixture = Fixture::new(APPLICATION)?;
+    let mut model = fixture.model();
+    let program = fixture.path("work/app/app.lpr");
+    assert_eq!(
+        model.associate(&program).reason,
+        AssociationReason::MainSource
+    );
+
+    fs::remove_file(fixture.path("work/app/app.lpi"))?;
+    model.files_changed(&[(fixture.path("work/app/app.lpi"), FileChange::Deleted)]);
+    assert!(model.project(&fixture.path("work/app/app.lpr")).is_some());
+    assert_eq!(
+        model.associate(&program).reason,
+        AssociationReason::MainSource
+    );
     Ok(())
 }

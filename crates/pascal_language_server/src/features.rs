@@ -17,7 +17,7 @@ pub mod document_links;
 pub mod documentation;
 pub mod folding;
 pub mod formatting;
-mod forms;
+pub(super) mod forms;
 pub mod hover;
 pub mod inlay_hints;
 pub mod layout;
@@ -30,6 +30,8 @@ pub mod semantic_tokens;
 pub mod signature_help;
 pub mod source_edit;
 pub mod symbols;
+#[cfg(test)]
+mod review;
 #[cfg(test)]
 mod test_support;
 pub mod type_hierarchy;

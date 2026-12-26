@@ -18,7 +18,10 @@ pub fn workspace_symbols(
     let mut results = Vec::with_capacity(symbols.len());
     for symbol in symbols {
         workspace.check_cancelled()?;
-        let parsed = workspace.parsed(symbol.unit, ParseDepth::Interface);
+        let mut parsed = workspace.parsed(symbol.unit, ParseDepth::Interface);
+        if parsed.declarations.get(symbol.declaration).is_none() {
+            parsed = workspace.parsed(symbol.unit, ParseDepth::Full);
+        }
         let Some(declaration) = parsed.declarations.get(symbol.declaration) else {
             continue;
         };
@@ -92,6 +95,25 @@ end.
         assert!(
             emit.iter().any(|symbol| symbol.name == "EmitDocument"),
             "got {emit:?}"
+        );
+    }
+
+    #[test]
+    fn finds_names_that_exist_only_in_the_implementation() {
+        let unit = "\
+unit Hidden;
+interface
+implementation
+procedure OnlyHere;
+begin
+end;
+end.
+";
+        let fixture = Fixture::new(&[("Hidden.pas", unit)]);
+        let found = workspace_symbols(fixture.workspace(), "OnlyHere").unwrap();
+        assert!(
+            found.iter().any(|symbol| symbol.name == "OnlyHere"),
+            "got {found:?}"
         );
     }
 }

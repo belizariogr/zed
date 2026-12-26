@@ -182,6 +182,13 @@ impl<'w> Semantics<'w> {
         scope.in_implementation = self.is_in_implementation(declaration);
         scope.skipped = Some(declaration.id);
         self.push_parents(&mut scope, declaration, 0);
+        if let Some(routine) = self.routine(declaration)
+            && !routine.qualifier.is_empty()
+            && let Some(owner) = self.owner_of_routine(declaration)
+            && self.parent(declaration).is_none()
+        {
+            self.push_owner(&mut scope, owner, routine);
+        }
         self.push_type_parameters(&mut scope, declaration);
         scope
     }

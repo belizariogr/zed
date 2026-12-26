@@ -467,6 +467,9 @@ fn library_directories(
         }
     };
     let mut properties = Properties::default();
+    for (name, value) in system.variables() {
+        properties.set_environment(name, value);
+    }
     for (name, value) in delphi_variables(installation, system) {
         properties.set(name, value);
     }

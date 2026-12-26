@@ -445,11 +445,14 @@ impl<'s, 'w> Resolver<'s, 'w> {
     }
 
     pub fn resolve_type_arguments(&mut self, segment: &NameSegment) -> SmallVec<[Type; 2]> {
-        segment
+        let skipped = self.scope.skipped.take();
+        let arguments = segment
             .arguments
             .iter()
             .map(|argument| self.resolve_type_argument(*argument))
-            .collect()
+            .collect();
+        self.scope.skipped = skipped;
+        arguments
     }
 
     /// `N` in `TBuffer<N>` can be a constant.

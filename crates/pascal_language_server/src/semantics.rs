@@ -98,6 +98,8 @@ pub struct Semantics<'w> {
     met_cycle: Cell<bool>,
     depth: Cell<usize>,
     used_groups: RefCell<FxHashMap<(UnitKey, bool, Name), UsedGroups>>,
+    /// Resolving the type a helper extends must not look at helpers of that type.
+    is_resolving_helpers: Cell<bool>,
 }
 
 /// Nested computations use the stack, and broken code can nest them without end.
@@ -113,6 +115,7 @@ impl<'w> Semantics<'w> {
             met_cycle: Cell::new(false),
             depth: Cell::new(0),
             used_groups: RefCell::default(),
+            is_resolving_helpers: Cell::new(false),
         }
     }
 

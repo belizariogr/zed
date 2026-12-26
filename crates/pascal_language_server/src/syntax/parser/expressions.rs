@@ -310,6 +310,10 @@ impl Parser {
                         .statement_start
                         .is_some_and(|start| start != self.position)
                     && self.is_first_on_line(self.position)
+                    && !matches!(
+                        self.kind_at(self.position.saturating_sub(1)),
+                        TokenKind::Keyword(Keyword::For)
+                    )
                 {
                     // `A := ` with the next assignment on the following line.
                     self.error_illegal_expression();
@@ -467,6 +471,35 @@ impl Parser {
         )
     }
 
+    /// `Name := value` is a named argument. On a new line it is one only when the value is
+    /// followed by `,` or `)`, so that `Foo(a,` / `Baz := 1;` stays two statements.
+    fn at_named_argument(&self) -> bool {
+        if self.next_kind() != TokenKind::Assign
+            || !matches!(self.kind, TokenKind::Identifier | TokenKind::Keyword(_))
+        {
+            return false;
+        }
+        if !self.is_first_on_line(self.position) {
+            return true;
+        }
+        let mut depth = 0usize;
+        let mut position = self.position + 2;
+        loop {
+            match self.kind_at(position) {
+                TokenKind::LeftParen | TokenKind::LeftBracket => depth += 1,
+                TokenKind::RightParen if depth == 0 => return true,
+                TokenKind::RightParen | TokenKind::RightBracket => {
+                    depth = depth.saturating_sub(1);
+                }
+                TokenKind::Comma if depth == 0 => return true,
+                TokenKind::Semicolon | TokenKind::EndOfFile if depth == 0 => return false,
+                TokenKind::EndOfFile => return false,
+                _ => {}
+            }
+            position += 1;
+        }
+    }
+
     /// `(a, Name := b, c:10:2)`
     fn arguments(&mut self) -> Vec<Argument> {
         let is_constant_value = std::mem::take(&mut self.is_constant_value);
@@ -480,10 +513,7 @@ impl Parser {
                 break;
             }
             let mut name = None;
-            if self.next_kind() == TokenKind::Assign
-                && matches!(self.kind, TokenKind::Identifier | TokenKind::Keyword(_))
-                && !self.is_first_on_line(self.position)
-            {
+            if self.at_named_argument() {
                 name = Some(self.index());
                 self.bump();
                 self.bump();

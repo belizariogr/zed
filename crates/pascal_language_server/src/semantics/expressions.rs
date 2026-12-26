@@ -435,8 +435,15 @@ impl<'s, 'w> Resolver<'s, 'w> {
         if is_delphi && access != Access::Write {
             return None;
         }
-        // Only a `with` statement comes before the names around the function.
-        if matches!(self.scope.frames.last(), Some(Frame::With(_))) {
+        // A `with` statement comes before the names around the function, also after `begin`.
+        if self
+            .scope
+            .frames
+            .iter()
+            .rev()
+            .take_while(|frame| !matches!(frame, Frame::Routine(_)))
+            .any(|frame| matches!(frame, Frame::With(_)))
+        {
             return None;
         }
         let semantics = self.semantics;
@@ -753,6 +760,13 @@ impl<'s, 'w> Resolver<'s, 'w> {
                 // `Callback.Invoke(...)`
                 Type::Procedure(_) if name == "invoke" => {
                     return Operand::value(receiver.clone());
+                }
+                Type::Procedure(signature) if signature.result.is_some() => {
+                    let result = signature.result.clone().unwrap_or_default();
+                    return self.member_of(&result, name, token, usage);
+                }
+                Type::Array(array) if array.indexes.is_empty() && name == "create" => {
+                    return Operand::of_type(receiver.clone());
                 }
                 _ => {}
             }

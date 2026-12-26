@@ -287,10 +287,11 @@ impl Completer<'_, '_> {
             }
             let signature = self.semantics.signature(reference);
             let sig_text = self.semantics.render_signature(&signature);
+            let tail = source_signature_tail(self.semantics, reference, true);
             let insertion = if self.context.is_at_end_of_line() && self.support.snippets {
-                format!("{full_name}{sig_text};\nbegin\n  $0\nend;")
+                format!("{full_name}{tail};\nbegin\n  $0\nend;")
             } else {
-                format!("{full_name}{sig_text};")
+                format!("{full_name}{tail};")
             };
             let item = CompletionItem {
                 label: full_name.clone(),
@@ -683,11 +684,8 @@ impl Completer<'_, '_> {
             text.push(' ');
         }
         text.push_str(&self.semantics.spelled_name(declaration));
-        let signature = self
-            .semantics
-            .signature(declaration)
-            .substitute(environment);
-        text.push_str(&self.semantics.render_signature(&signature));
+        let _ = environment;
+        text.push_str(&source_signature_tail(self.semantics, declaration, false));
         text.push(';');
         if add_override {
             text.push(' ');
@@ -711,6 +709,65 @@ impl Completer<'_, '_> {
         let _ = Place::Section;
         text
     }
+}
+
+fn source_signature_tail(
+    semantics: &crate::semantics::Semantics,
+    declaration: DeclarationRef,
+    without_defaults: bool,
+) -> String {
+    let Some(found) = semantics.declaration(declaration) else {
+        return String::new();
+    };
+    let DeclarationKind::Procedure(routine) = &found.kind else {
+        return String::new();
+    };
+    let tree = semantics.tree_of(declaration);
+    let mut tail = String::new();
+    if !routine.type_parameters.is_empty() {
+        let parameters: Vec<&str> = routine
+            .type_parameters
+            .iter()
+            .filter_map(|parameter| tree.declarations.get(*parameter))
+            .map(|parameter| {
+                tree.token_text(parameter.name_token)
+                    .trim_start_matches('&')
+            })
+            .collect();
+        if !parameters.is_empty() {
+            tail.push('<');
+            tail.push_str(&parameters.join(", "));
+            tail.push('>');
+        }
+    }
+    if !routine.parameters.is_empty() {
+        let parameters: Vec<String> = routine
+            .parameters
+            .iter()
+            .filter_map(|parameter| tree.declarations.get(*parameter))
+            .map(|parameter| {
+                let rendered = source_text(tree, parameter.span);
+                if without_defaults {
+                    rendered
+                        .split_once(" = ")
+                        .map(|(head, _)| head.trim_end().to_owned())
+                        .unwrap_or(rendered)
+                } else {
+                    rendered
+                }
+            })
+            .collect();
+        tail.push('(');
+        tail.push_str(&parameters.join("; "));
+        tail.push(')');
+    }
+    if let Some(result) = routine.result
+        && let Some(node) = tree.types.get(result)
+    {
+        tail.push_str(": ");
+        tail.push_str(&source_text(tree, node.span));
+    }
+    tail
 }
 
 fn is_overridable(routine: &ProcedureDeclaration) -> bool {

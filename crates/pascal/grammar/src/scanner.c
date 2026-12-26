@@ -34,6 +34,7 @@ enum TokenType {
     MISSING_VALUE,
     MISSING_OPERAND,
     MISSING_STATEMENT,
+    MISSING_LAMBDA_BODY,
     MISSING_CLOSE,
     UNFINISHED,
     UNFINISHED_HEADER,
@@ -567,7 +568,12 @@ static RoutineName scan_routine_name(TSLexer *lexer) {
     if (!is_word_start(lexer->lookahead)) return NOT_NAMED;
     Word word;
     read_word(lexer, &word);
-    if (is(&word, "begin") || is(&word, "var") || is(&word, "const") || is(&word, "of")) return NOT_NAMED;
+    // Reserved words are not names: `procedure` before `end` is an anonymous routine.
+    if (is(&word, "begin") || is(&word, "var") || is(&word, "const") || is(&word, "of") ||
+        is(&word, "end") || is(&word, "else") || is(&word, "until") || is(&word, "except") ||
+        is(&word, "finally") || is(&word, "then") || is(&word, "do") || is_routine_keyword(&word)) {
+        return NOT_NAMED;
+    }
     RoutineName result = PLAIN_NAME;
     unsigned depth = 0;
     for (;;) {
@@ -936,9 +942,22 @@ static bool scan_missing(TSLexer *lexer, const bool *valid_symbols, int32_t c, b
         lexer->result_symbol = MISSING_STATEMENT;
         return terminated;
     }
+    if (valid_symbols[MISSING_LAMBDA_BODY]) {
+        lexer->result_symbol = MISSING_LAMBDA_BODY;
+        // The header may still take arguments, a result type or a calling convention.
+        if (c == '(' || c == ':' || c == ';') return false;
+        // The body starts with `begin`, or with a local declaration of the routine.
+        return terminated || !(is(&word, "begin") || is(&word, "var") || is(&word, "const") ||
+                               is(&word, "type") || is(&word, "label") || is(&word, "procedure") ||
+                               is(&word, "function") || is(&word, "threadvar") ||
+                               is(&word, "resourcestring") || is(&word, "cdecl") ||
+                               is(&word, "stdcall") || is(&word, "pascal") ||
+                               is(&word, "register") || is(&word, "safecall") ||
+                               is(&word, "overload") || is(&word, "inline"));
+    }
     if (valid_symbols[MISSING_CLOSE]) {
         lexer->result_symbol = MISSING_CLOSE;
-        return terminated || starts_statement(&word);
+        return terminated || starts_statement(&word) || is_terminator(&word);
     }
     if (valid_symbols[UNFINISHED_HEADER]) {
         lexer->result_symbol = UNFINISHED_HEADER;
@@ -1080,7 +1099,8 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         return true;
     }
     if (valid_symbols[MISSING_MEMBER] || valid_symbols[MISSING_TYPE] || valid_symbols[MISSING_VALUE] ||
-        valid_symbols[MISSING_OPERAND] || valid_symbols[MISSING_STATEMENT] || valid_symbols[MISSING_CLOSE] ||
+        valid_symbols[MISSING_OPERAND] || valid_symbols[MISSING_STATEMENT] ||
+        valid_symbols[MISSING_LAMBDA_BODY] || valid_symbols[MISSING_CLOSE] ||
         valid_symbols[UNFINISHED] || valid_symbols[UNFINISHED_HEADER]) {
         return scan_missing(lexer, valid_symbols, c, same_line);
     }

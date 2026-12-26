@@ -247,11 +247,9 @@ pub fn resolve_code_action(
                 let semantics = Semantics::new(workspace);
                 let unused = uses::unused_units(&semantics, view.unit)?;
                 let mut builder = EditBuilder::new(&view.source.text);
-                for entry in unused {
-                    if let Some(edit) = uses::remove_unit(&view.parsed, entry.section, &entry.used)
-                        && edit.file == view.file
-                    {
-                        builder.insert_between(edit.range, edit.before, edit.text, edit.after);
+                for edit in uses::remove_unused_units(&view.parsed, &unused) {
+                    if edit.file == view.file {
+                        builder.delete(edit.range);
                     }
                 }
                 if !builder.is_empty() {
@@ -271,7 +269,15 @@ pub fn resolve_code_action(
                         .get(extracted.expr_range.start as usize..extracted.expr_range.end as usize)
                         .unwrap_or_default()
                         .to_owned();
-                    let stmt_indent = line_indentation(text, extracted.statement_start).to_owned();
+                    let stmt_indent = line_indentation(
+                        text,
+                        if extracted.wrap_branch {
+                            extracted.wrap_indent
+                        } else {
+                            extracted.statement_start
+                        },
+                    )
+                    .to_owned();
                     let var_name = "Extracted";
                     let mut builder = EditBuilder::new(text);
 
@@ -304,13 +310,41 @@ pub fn resolve_code_action(
                     }
 
                     // Insert `Extracted := <expr>;` before the statement and replace selection.
-                    builder.insert(
-                        line_start(text, extracted.statement_start),
-                        Gap::NewLine,
-                        format!("{stmt_indent}{var_name}{}{expr_text};", style.assignment),
-                        Gap::NewLine,
-                    );
-                    builder.replace(extracted.expr_range, var_name);
+                    if extracted.wrap_branch {
+                        let statement_end = extracted.statement_end;
+                        let statement = text
+                            .get(extracted.statement_start as usize..statement_end as usize)
+                            .unwrap_or_default();
+                        let replacement = format!(
+                            "{stmt_indent}begin\n{stmt_indent}{}{var_name}{}{expr_text};\n{stmt_indent}{}{}\n{stmt_indent}end",
+                            style.indentation,
+                            style.assignment,
+                            style.indentation,
+                            statement
+                                .replacen(
+                                    text.get(
+                                        extracted.expr_range.start as usize
+                                            ..extracted.expr_range.end as usize
+                                    )
+                                    .unwrap_or_default(),
+                                    var_name,
+                                    1
+                                )
+                                .trim_start()
+                        );
+                        builder.replace(
+                            line_start(text, extracted.statement_start)..statement_end,
+                            replacement,
+                        );
+                    } else {
+                        builder.insert(
+                            line_start(text, extracted.statement_start),
+                            Gap::NewLine,
+                            format!("{stmt_indent}{var_name}{}{expr_text};", style.assignment),
+                            Gap::NewLine,
+                        );
+                        builder.replace(extracted.expr_range, var_name);
+                    }
                     action.edit = Some(builder.workspace_edit(workspace, &view)?);
                 }
             }
@@ -323,6 +357,9 @@ struct SelectedExpression {
     expr_range: std::ops::Range<u32>,
     type_name: String,
     statement_start: u32,
+    statement_end: u32,
+    wrap_branch: bool,
+    wrap_indent: u32,
     begin_offset: u32,
     last_var_start: u32,
     last_var_end: Option<u32>,
@@ -383,8 +420,10 @@ fn find_selected_expression(
 
     // Find innermost non-compound statement containing the expression.
     let mut statement_start = None;
+    let mut statement_end = None;
+    let mut statement_id = None;
     let mut best_width = u32::MAX;
-    for (_, statement) in tree.statements.iter() {
+    for (id, statement) in tree.statements.iter() {
         if matches!(statement.kind, StatementKind::Compound(_)) {
             continue;
         }
@@ -396,12 +435,36 @@ fn find_selected_expression(
             if width < best_width {
                 best_width = width;
                 statement_start = Some(range.start);
+                statement_end = Some(range.end);
+                statement_id = Some(id);
             }
         }
     }
     let Some(statement_start) = statement_start else {
         return Ok(None);
     };
+    let statement_end = statement_end.unwrap_or(statement_start);
+    let wrap_parent = statement_id.and_then(|id| {
+        tree.statements.iter().find_map(|(_, statement)| {
+            let wraps = match &statement.kind {
+                StatementKind::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => *then_branch == id || *else_branch == Some(id),
+                StatementKind::While { body, .. }
+                | StatementKind::For { body, .. }
+                | StatementKind::ForIn { body, .. }
+                | StatementKind::With { body, .. } => *body == id,
+                _ => false,
+            };
+            wraps
+                .then(|| view.span_range(statement.span).map(|range| range.start))
+                .flatten()
+        })
+    });
+    let wrap_branch = wrap_parent.is_some();
+    let wrap_indent = wrap_parent.unwrap_or(statement_start);
 
     let last_var = body.declarations.iter().rev().copied().find_map(|id| {
         let decl = tree.declarations.get(id)?;
@@ -420,6 +483,9 @@ fn find_selected_expression(
         expr_range,
         type_name,
         statement_start,
+        statement_end,
+        wrap_branch,
+        wrap_indent,
         begin_offset,
         last_var_start: last_var.map_or(begin_offset, |(s, _)| s),
         last_var_end: last_var.map(|(_, e)| e),

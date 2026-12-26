@@ -1616,13 +1616,15 @@ impl RunningState {
                     this.refresh_terminal_toolbars(window, cx);
                 })?;
 
-                let exit_status = terminal
-                    .read_with(cx, |terminal, cx| terminal.wait_for_completed_task(cx))
-                    .await
-                    .context("Failed to wait for completed task")?;
+                if !task.original_task().is_background {
+                    let exit_status = terminal
+                        .read_with(cx, |terminal, cx| terminal.wait_for_completed_task(cx))
+                        .await
+                        .context("Failed to wait for completed task")?;
 
-                if !exit_status.success() {
-                    anyhow::bail!("Build failed");
+                    if !exit_status.success() {
+                        anyhow::bail!("Build failed");
+                    }
                 }
                 Some((task.resolved.clone(), locator_name, extra_config))
             } else {

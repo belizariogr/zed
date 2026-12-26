@@ -1126,3 +1126,63 @@ fn concurrent_edits_and_requests() -> Result<()> {
     assert!(finished_requests.load(Ordering::SeqCst) >= READERS);
     Ok(())
 }
+
+#[test]
+fn adding_a_folder_reparses_open_units() -> Result<()> {
+    let fixture = Fixture::new(&[
+        (
+            "folder_a/main.pas",
+            "unit main; interface uses tools; {$I conf.inc} implementation end.",
+        ),
+        (
+            "folder_b/tools.pas",
+            "unit tools; interface const ToolValue = 1; implementation end.",
+        ),
+        ("folder_b/conf.inc", "const Seen = 1;"),
+    ])?;
+    let mut workspace = Workspace::new(ProjectModel::load(
+        ServerSettings {
+            probe_compiler: false,
+            ..ServerSettings::default()
+        },
+        vec![fixture.path("folder_a")],
+        SystemEnvironment::isolated(&fixture.directory.path().join("home")),
+    ));
+    fixture.open(&mut workspace, "folder_a/main.pas")?;
+    let main = fixture.unit(&workspace, "folder_a/main.pas");
+    assert_eq!(workspace.parsed(main, ParseDepth::Full).files.len(), 1);
+    workspace.replace_model(ProjectModel::load(
+        ServerSettings {
+            probe_compiler: false,
+            ..ServerSettings::default()
+        },
+        vec![fixture.path("folder_a"), fixture.path("folder_b")],
+        SystemEnvironment::isolated(&fixture.directory.path().join("home")),
+    ));
+    let main = fixture.unit(&workspace, "folder_a/main.pas");
+    assert!(
+        workspace.parsed(main, ParseDepth::Full).files.len() > 1,
+        "the include stays missing after the folder is added"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_new_file_reported_as_changed_is_found() -> Result<()> {
+    let fixture = Fixture::new(&[(
+        "src/unit1.pas",
+        "unit unit1; interface {$I extra.inc} implementation end.",
+    )])?;
+    let mut workspace = fixture.workspace();
+    fixture.open(&mut workspace, "src/unit1.pas")?;
+    let unit = fixture.unit(&workspace, "src/unit1.pas");
+    assert_eq!(workspace.parsed(unit, ParseDepth::Full).files.len(), 1);
+    fixture.write("include/extra.inc", "const Extra = 1;")?;
+    workspace.files_changed(&[(fixture.path("include/extra.inc"), FileChange::Changed)]);
+    let unit = fixture.unit(&workspace, "src/unit1.pas");
+    assert!(
+        workspace.parsed(unit, ParseDepth::Full).files.len() > 1,
+        "the new include is ignored when it is reported as changed"
+    );
+    Ok(())
+}

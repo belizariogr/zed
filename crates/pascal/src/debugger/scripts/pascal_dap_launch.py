@@ -28,6 +28,15 @@ from pascal_dap_server import (
 from pascal_gdb_backend import BACKEND
 from pascal_gdb_symbols import execute_quietly, symbol_address
 
+
+def start_helper(target, args=()):
+    """GDB keeps SIGCHLD on its main thread only when the helper is a gdb.Thread."""
+    helper = getattr(gdb, "Thread", threading.Thread)
+    try:
+        helper(target=target, args=args, daemon=True).start()
+    except TypeError:
+        helper(target=target, args=args).start()
+
 # Runs in the terminal of the client. It writes the name of the terminal to the file $1 and waits until GDB ($2)
 # or the program end. The exit code of the program comes in the file $1.done.
 TERMINAL_SCRIPT = """
@@ -129,7 +138,7 @@ def open_own_terminal(server):
     gdb.execute("set inferior-tty " + os.ttyname(slave), to_string=True)
     # Nobody can type in this terminal: a program that reads finds the end of the input instead of waiting.
     gdb.execute("set args %s < /dev/null" % (gdb.parameter("args") or ""), to_string=True)
-    threading.Thread(target=forward_output, args=(master, "stdout"), daemon=True).start()
+    start_helper(forward_output, (master, "stdout"))
 
 
 def decode_error(error):
@@ -242,7 +251,7 @@ def launch(
             Terminal.ready.set()
 
         # This thread must stay free: it is the one that receives the response.
-        threading.Thread(target=ask, daemon=True).start()
+        start_helper(ask)
     for command in setupCommands or ():
         text = command.get("text", "") if isinstance(command, dict) else str(command)
         server_module.send_gdb(lambda text=text: execute_quietly(text))
@@ -331,7 +340,7 @@ def configuration_done(**_arguments):
     if run is None:
         raise DAPException("launch or attach not specified")
     # It waits for the terminal of the client, whose response this thread receives.
-    threading.Thread(target=run, daemon=True).start()
+    start_helper(run)
 
 
 def initialize(**arguments):

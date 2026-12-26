@@ -135,6 +135,11 @@ impl VsCodeTaskDefinition {
             }
             template.env = options.env;
         }
+        template.is_background = self
+            .other_attributes
+            .get("isBackground")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
         Ok(Some(template))
     }
 }
@@ -498,6 +503,7 @@ mod tests {
                 command: "npm".to_string(),
                 args: vec!["run".to_string(), "watch".to_string()],
                 cwd: Some("$ZED_WORKTREE_ROOT/editors/code/".to_string()),
+                is_background: true,
                 ..Default::default()
             },
             TaskTemplate {

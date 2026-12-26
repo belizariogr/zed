@@ -56,7 +56,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
     project::{
         context::{CompilationContext, UnitOrigin},
-        files::{WalkOptions, extension, file_stem, normalize_path, walk_files},
+        files::{WalkOptions, extension, file_stem, normalize_path, path_key, walk_files},
         model::{FileChange, ModelChanges, ProjectModel},
     },
     syntax::{
@@ -398,7 +398,9 @@ impl Workspace {
             }
             let was_listed = directories.is_listed(&path);
             if path.is_dir() {
-                if was_listed != Some(true) && reported != FileChange::Changed {
+                if was_listed != Some(true)
+                    && (reported != FileChange::Changed || was_listed.is_none())
+                {
                     let files = walk_files(
                         &path,
                         &WalkOptions {
@@ -421,6 +423,9 @@ impl Workspace {
             let change = match (path.exists(), was_listed) {
                 (true, Some(true)) => FileChange::Changed,
                 (true, Some(false)) => FileChange::Created,
+                (true, None) if reported == FileChange::Changed && !self.knows_file(&path) => {
+                    FileChange::Created
+                }
                 (true, None) => reported,
                 (false, _) => {
                     let workspace_files = self.model.workspace_files();
@@ -442,6 +447,19 @@ impl Workspace {
             result.push((path, change));
         }
         result
+    }
+
+    fn knows_file(&self, path: &Path) -> bool {
+        if self.files.is_known(path) {
+            return true;
+        }
+        let workspace_files = self.model.workspace_files();
+        workspace_files
+            .units
+            .values()
+            .chain(workspace_files.includes.values())
+            .flatten()
+            .any(|file| file.as_path() == path || path_key(file) == path_key(path))
     }
 
     /// Compares all files in memory with the disk. The server can call this under the read lock from

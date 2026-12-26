@@ -101,7 +101,7 @@ impl Pairs {
         let mut types: FxHashMap<Name, Vec<DeclarationId>> = FxHashMap::default();
         for &id in interface.iter().chain(implementation) {
             if let Some(declaration) = tree.declarations.get(id)
-                && structure_of(tree, id).is_some()
+                && structure_declaration(tree, id).is_some()
             {
                 types.entry(declaration.name).or_default().push(id);
             }
@@ -114,6 +114,7 @@ impl Pairs {
             let Some(owner) = find_owner(tree, &types, name, procedure) else {
                 continue;
             };
+            let owner = structure_declaration(tree, owner).unwrap_or(owner);
             self.owners.insert(id, owner);
             groups.entry((owner, name)).or_default().push(id);
         }
@@ -201,7 +202,7 @@ fn find_owner(
     for (depth, segment) in procedure.qualifier.iter().enumerate() {
         let matches = |id: &DeclarationId| {
             tree.declarations.get(*id).is_some_and(|declaration| {
-                declaration.name == segment.name && structure_of(tree, *id).is_some()
+                declaration.name == segment.name && structure_declaration(tree, *id).is_some()
             })
         };
         let mut found: Vec<DeclarationId> = if depth == 0 {
@@ -209,7 +210,9 @@ fn find_owner(
         } else {
             candidates
                 .iter()
-                .filter_map(|outer| structure_of(tree, *outer))
+                .filter_map(|outer| {
+                    structure_declaration(tree, *outer).and_then(|id| structure_of(tree, id))
+                })
                 .flat_map(|structure| structure.members.iter().copied())
                 .filter(matches)
                 .collect()
@@ -217,7 +220,9 @@ fn find_owner(
         // `TFoo<T>` and `TFoo` can exist side by side, and forward declarations have the name of
         // the class too.
         found.sort_by_key(|id| {
-            let is_forward = structure_of(tree, *id).is_none_or(|structure| structure.is_forward);
+            let is_forward = structure_declaration(tree, *id)
+                .and_then(|id| structure_of(tree, id))
+                .is_none_or(|structure| structure.is_forward);
             let arity = match tree.declarations.get(*id).map(|found| &found.kind) {
                 Some(DeclarationKind::Type(ty)) => ty.type_parameters.len(),
                 _ => 0,
@@ -227,12 +232,14 @@ fn find_owner(
         candidates = found;
     }
     let declares = |id: &&DeclarationId| {
-        structure_of(tree, **id).is_some_and(|structure| {
-            structure
-                .members
-                .iter()
-                .any(|member| routine(tree, *member).is_some_and(|(member, _)| member == name))
-        })
+        structure_declaration(tree, **id)
+            .and_then(|id| structure_of(tree, id))
+            .is_some_and(|structure| {
+                structure
+                    .members
+                    .iter()
+                    .any(|member| routine(tree, *member).is_some_and(|(member, _)| member == name))
+            })
     };
     candidates
         .iter()
@@ -260,6 +267,41 @@ pub(super) fn structure_of(tree: &ParsedUnit, id: DeclarationId) -> Option<&Stru
         TypeKind::Structure(structure) => Some(structure),
         _ => None,
     }
+}
+
+/// The class or record a type name stands for, following `TReader = THandler`.
+fn structure_declaration(tree: &ParsedUnit, id: DeclarationId) -> Option<DeclarationId> {
+    let mut current = id;
+    for _ in 0..16 {
+        if structure_of(tree, current).is_some() {
+            return Some(current);
+        }
+        current = alias_target(tree, current)?;
+    }
+    None
+}
+
+fn alias_target(tree: &ParsedUnit, id: DeclarationId) -> Option<DeclarationId> {
+    let DeclarationKind::Type(ty) = &tree.declarations.get(id)?.kind else {
+        return None;
+    };
+    let TypeKind::Named(segments) = &tree.types.get(ty.definition?)?.kind else {
+        return None;
+    };
+    let name = segments.last()?.name;
+    let mut alias = None;
+    for (found, declaration) in tree.declarations.iter() {
+        if found == id || declaration.name != name {
+            continue;
+        }
+        if structure_of(tree, found).is_some() {
+            return Some(found);
+        }
+        if matches!(declaration.kind, DeclarationKind::Type(_)) {
+            alias.get_or_insert(found);
+        }
+    }
+    alias
 }
 
 /// Constructors, destructors and operators can not be exchanged for other routines, and class

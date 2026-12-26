@@ -174,6 +174,12 @@ impl FileStore {
         self.documents.get(&*file_key(path))
     }
 
+    /// Whether the text of this file is already in memory.
+    pub fn is_known(&self, path: &Path) -> bool {
+        let key = file_key(path);
+        self.documents.contains_key(&*key) || self.disk.read().contains_key(&*key)
+    }
+
     pub fn documents(&self) -> impl Iterator<Item = &Document> {
         self.documents.values()
     }

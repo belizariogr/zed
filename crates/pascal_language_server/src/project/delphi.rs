@@ -215,6 +215,8 @@ pub struct BuildFile {
 #[derive(Clone, Debug, Default)]
 pub struct Properties {
     values: FxHashMap<String, String>,
+    /// Environment variables, used when the project file does not set the property.
+    environment: FxHashMap<String, String>,
 }
 
 impl Properties {
@@ -222,9 +224,16 @@ impl Properties {
         self.values.insert(name.to_ascii_lowercase(), value.into());
     }
 
+    pub fn set_environment(&mut self, name: &str, value: impl Into<String>) {
+        self.environment
+            .insert(name.to_ascii_lowercase(), value.into());
+    }
+
     pub fn get(&self, name: &str) -> &str {
+        let key = name.to_ascii_lowercase();
         self.values
-            .get(&name.to_ascii_lowercase())
+            .get(&key)
+            .or_else(|| self.environment.get(&key))
             .map(String::as_str)
             .unwrap_or_default()
     }
@@ -296,6 +305,32 @@ impl BuildFile {
 
     pub fn evaluate(&self, properties: &mut Properties) {
         self.evaluate_nested(properties, 0);
+    }
+
+    fn imported_option_sets(&self) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        self.collect_option_sets(&mut files, 0);
+        files
+    }
+
+    fn collect_option_sets(&self, files: &mut Vec<PathBuf>, depth: usize) {
+        if depth >= MAXIMUM_IMPORT_DEPTH {
+            return;
+        }
+        let directory = parent_directory(&self.path);
+        for statement in &self.statements {
+            let BuildStatement::Import { file, .. } = statement else {
+                continue;
+            };
+            let path = resolve_path(&directory, file);
+            if files.iter().any(|known| known == &path) {
+                continue;
+            }
+            files.push(path.clone());
+            if let Ok(imported) = Self::read(&path) {
+                imported.collect_option_sets(files, depth + 1);
+            }
+        }
     }
 
     fn evaluate_nested(&self, properties: &mut Properties, depth: usize) {
@@ -531,6 +566,29 @@ pub struct DelphiOptions {
     pub host_application: String,
     pub working_directory: String,
     pub has_debug_information: bool,
+    pub range_checks: Option<bool>,
+    pub overflow_checks: Option<bool>,
+    pub io_checks: Option<bool>,
+    pub assertions: Option<bool>,
+}
+
+impl DelphiOptions {
+    pub fn letter_switches(&self) -> Vec<(char, bool)> {
+        let mut switches = vec![('D', self.has_debug_information)];
+        if let Some(enabled) = self.range_checks {
+            switches.push(('R', enabled));
+        }
+        if let Some(enabled) = self.overflow_checks {
+            switches.push(('Q', enabled));
+        }
+        if let Some(enabled) = self.io_checks {
+            switches.push(('I', enabled));
+        }
+        if let Some(enabled) = self.assertions {
+            switches.push(('C', enabled));
+        }
+        switches
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -676,7 +734,7 @@ impl DelphiProjectFile {
             .filter_map(|node| attribute(node, "value"))
             .collect();
         let default_platform = Some(properties.get("Platform"))
-            .filter(|platform| !platform.is_empty() && !platform.eq_ignore_ascii_case("AnyCPU"))
+            .filter(|platform| !platform.is_empty())
             .unwrap_or(DEFAULT_PLATFORM)
             .to_owned();
         if !platforms
@@ -784,18 +842,31 @@ impl DelphiProjectFile {
         }
     }
 
-    /// `variables` are properties such as `BDS`.
+    /// Option sets imported by the project file, including nested ones.
+    pub fn option_sets(&self) -> Vec<PathBuf> {
+        match &self.options {
+            OptionsSource::Fixed(_) => Vec::new(),
+            OptionsSource::Build(build) => build.imported_option_sets(),
+        }
+    }
+
+    /// `variables` are properties such as `BDS`. `environment` supplies `$(NAME)` when the file
+    /// does not set the property, as MSBuild does.
     pub fn options(
         &self,
         configuration: &str,
         platform: &str,
         variables: &[(&str, String)],
+        environment: &[(&str, &str)],
     ) -> DelphiOptions {
         let build = match &self.options {
             OptionsSource::Fixed(options) => return (**options).clone(),
             OptionsSource::Build(build) => build,
         };
         let mut properties = Properties::default();
+        for (name, value) in environment {
+            properties.set_environment(name, *value);
+        }
         for (name, value) in variables {
             properties.set(name, value.as_str());
         }
@@ -835,7 +906,19 @@ impl DelphiProjectFile {
                 && !properties
                     .get("DCC_DebugInformation")
                     .eq_ignore_ascii_case("false"),
+            range_checks: delphi_flag(properties.get("DCC_RangeChecking")),
+            overflow_checks: delphi_flag(properties.get("DCC_OverflowChecking")),
+            io_checks: delphi_flag(properties.get("DCC_IOChecking")),
+            assertions: delphi_flag(properties.get("DCC_Assertions")),
         }
+    }
+}
+
+fn delphi_flag(value: &str) -> Option<bool> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(!value.eq_ignore_ascii_case("0") && !value.eq_ignore_ascii_case("false"))
     }
 }
 
@@ -1158,11 +1241,14 @@ mod tests {
             .map(|reference| reference.file.as_str())
             .collect();
         assert_eq!(files, ["Main.pas", "Extra.pas"]);
-        let options = project.options("Debug", "Win32", &[]);
+        let options = project.options("Debug", "Win32", &[], &[]);
         assert_eq!(options.defines, ["DEBUG", "ONE"]);
         assert_eq!(options.unit_paths, ["..\\lib"]);
         assert_eq!(options.executable_directory, "bin\\Win32\\Debug");
-        assert_eq!(project.options("Release", "Win32", &[]).defines, ["ONE"]);
+        assert_eq!(
+            project.options("Release", "Win32", &[], &[]).defines,
+            ["ONE"]
+        );
         fs::write(&path, "<Project><PropertyGroup>")?;
         assert!(DelphiProjectFile::read(&path).is_err());
         Ok(())
@@ -1183,7 +1269,7 @@ mod tests {
             "-$A8\r\n-U\"..\\x;..\\y\"\r\n-DB;C\r\n-cg\r\n",
         )?;
         let project = DelphiProjectFile::read(&path)?;
-        let options = project.options("", "", &[]);
+        let options = project.options("", "", &[], &[]);
         assert_eq!(options.unit_paths, ["$(DELPHI)\\Lib", "..\\x", "..\\y"]);
         assert_eq!(options.defines, ["A", "B", "C"]);
         assert_eq!(
@@ -1198,7 +1284,7 @@ mod tests {
             <Directories><Directories Name="Conditionals">X</Directories></Directories></Delphi.Personality></BorlandProject>"#,
         )?;
         let project = DelphiProjectFile::read(&borland)?;
-        assert_eq!(project.options("", "", &[]).defines, ["X"]);
+        assert_eq!(project.options("", "", &[], &[]).defines, ["X"]);
         assert_eq!(project.references.len(), 1);
         Ok(())
     }

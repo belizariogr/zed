@@ -80,18 +80,30 @@ fn test_file_names(cx: &mut App) {
         "project1.lpr",
         "Project1.dpr",
         "Package1.dpk",
-        "defines.inc",
     ] {
         assert!(
             registry.language_for_file_path(Path::new(path)).is_some(),
             "{path}"
         );
     }
-    assert!(
-        registry
-            .language_for_file_path(Path::new("unit1.lfm"))
-            .is_none()
-    );
+    for path in ["unit1.lfm", "defines.inc", "macros.inc"] {
+        assert!(
+            registry.language_for_file_path(Path::new(path)).is_none(),
+            "{path}"
+        );
+    }
+    let first_line = pascal()
+        .config()
+        .matcher
+        .first_line_pattern
+        .clone()
+        .expect("Pascal matches includes by their first line");
+    assert!(first_line.is_match("{$I defines.inc}"));
+    assert!(first_line.is_match("procedure Shared;"));
+    assert!(first_line.is_match("{ shared declarations }"));
+    assert!(!first_line.is_match("#include <stdio.h>"));
+    assert!(!first_line.is_match("{ \"name\": \"not pascal\" }"));
+    assert!(!first_line.is_match("{\n  \"foo\": 1\n}"));
 }
 
 /// Types `text` between `before` and `after` like the editor does: the line after enter gets its
@@ -357,6 +369,48 @@ fn test_typing_inside_code(cx: &mut App) {
     assert_typing(
         "",
         "IF A THEN\nBEGIN\n  B;\nEND\nELSE\n  C;\nREPEAT\n  D;\nUNTIL E;",
+        "",
+        cx,
+    );
+}
+
+#[gpui::test]
+fn test_enter_before_closing_parenthesis(cx: &mut App) {
+    init(cx);
+    let buffer = cx.new(|cx| {
+        Buffer::local("procedure P;\nbegin\n  WriteLn(X);\nend;\n", cx).with_language(pascal(), cx)
+    });
+    buffer.update(cx, |buffer, cx| {
+        let snapshot = buffer.snapshot();
+        let position = "procedure P;\nbegin\n  WriteLn(X".len().to_point(&snapshot);
+        let edit = snapshot
+            .on_enter_edit(position..position, NonZeroU32::new(2).unwrap(), false)
+            .unwrap();
+        buffer.edit([(position..edit.end, edit.text.as_str())], None, cx);
+        assert_eq!(
+            buffer.text(),
+            "procedure P;\nbegin\n  WriteLn(X\n  );\nend;\n"
+        );
+    });
+}
+
+#[gpui::test]
+fn test_typing_anonymous_routine_and_continued_header(cx: &mut App) {
+    init(cx);
+    assert_typing(
+        "procedure P;\nbegin\n  Run(",
+        "    procedure\n    begin\n      A;\n    end);",
+        "\nend;\n",
+        cx,
+    );
+}
+
+#[gpui::test]
+fn test_typing_continued_header(cx: &mut App) {
+    init(cx);
+    assert_typing(
+        "procedure P(",
+        "  A: Integer;\n  B: Integer);\nvar\n  X: Integer;\nbegin\nend;",
         "",
         cx,
     );

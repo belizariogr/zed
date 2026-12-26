@@ -4,7 +4,7 @@
 //! [`Value::Unknown`], which `and` and `or` treat like SQL's `NULL`, so that
 //! `defined(FPC) and (SomeConstant > 3)` is still false for Delphi.
 
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 /// What the expression can ask about the state of the compilation.
 pub trait EvaluationContext {
@@ -63,14 +63,27 @@ pub struct InvalidExpression;
 type Result<T> = std::result::Result<T, InvalidExpression>;
 
 pub fn evaluate(text: &str, context: &dyn EvaluationContext) -> Result<Value> {
-    let mut evaluator = Evaluator {
-        tokens: tokenize(text)?,
-        position: 0,
-        context,
-        depth: 0,
-    };
-    // Anything behind a complete expression is a comment for the compiler.
-    evaluator.comparison()
+    thread_local! {
+        static DEPTH: Cell<usize> = const { Cell::new(0) };
+    }
+    DEPTH.with(|depth| {
+        if depth.get() >= 16 {
+            return Ok(Value::Unknown);
+        }
+        depth.set(depth.get() + 1);
+        let result = (|| {
+            let mut evaluator = Evaluator {
+                tokens: tokenize(text)?,
+                position: 0,
+                context,
+                depth: 0,
+            };
+            // Anything behind a complete expression is a comment for the compiler.
+            evaluator.comparison()
+        })();
+        depth.set(depth.get().saturating_sub(1));
+        result
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -471,6 +484,11 @@ impl Evaluator<'_> {
                 .and_then(|text| text.strip_suffix('\''))
             {
                 return Value::String(content.into());
+            }
+            if text.contains([' ', '+', '-', '*', '/', '(', ')', '<', '>', '='])
+                && let Ok(value) = evaluate(text, self.context)
+            {
+                return value;
             }
             let lowercase = text.to_lowercase();
             if !self.context.is_defined(&lowercase)

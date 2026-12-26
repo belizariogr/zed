@@ -23,7 +23,7 @@ use super::{
         unit_name_of_file,
     },
     lazarus::{LazarusPackageFile, LazarusProjectFile, PackageDependency},
-    packages::expand,
+    packages::{expand, expand_keeping_missing},
     settings::ServerSettings,
     target::{LATEST_DELPHI, Target, delphi_defines},
 };
@@ -394,7 +394,8 @@ impl ProjectLoader<'_> {
                     .any(|package| package.options.output_directory == *directory)
             },
         );
-        let mut include_directories = expand(&evaluated.own.include_directories, cache);
+        let mut include_directories =
+            expand_keeping_missing(&evaluated.own.include_directories, cache);
         for package in &closure.packages {
             for directory in &package.usage_include_directories {
                 push_unique(&mut include_directories, directory.clone());
@@ -406,6 +407,7 @@ impl ProjectLoader<'_> {
         if options.ansi_strings {
             arguments.ansi_strings = Some(true);
         }
+        options.apply_letter_switches(&mut arguments);
         arguments.extend(closure.usage_arguments());
         arguments.extend(evaluated.own.arguments.clone());
         arguments.defines.extend(self.additional_defines());
@@ -443,6 +445,7 @@ impl ProjectLoader<'_> {
             dialect,
             mode,
             switches: arguments.switches(dialect, mode),
+            letter_switches: arguments.letter_switches.clone(),
             defines: Arc::new(defines),
             base_directory: main_source
                 .as_deref()
@@ -690,7 +693,8 @@ impl ProjectLoader<'_> {
                 .map(|name| (name, format!("$({name})")))
                 .to_vec()
             });
-        let options = project.options(&configuration, &platform, &variables);
+        let environment: Vec<(&str, &str)> = installation.system.variables().collect();
+        let options = project.options(&configuration, &platform, &variables, &environment);
         let expand_variables = |text: &str| {
             let mut text = text.to_owned();
             // Only the oldest project files, which MSBuild has not evaluated, contain any.
@@ -698,6 +702,21 @@ impl ProjectLoader<'_> {
                 for reference in [format!("$({name})"), format!("$({})", name.to_lowercase())] {
                     text = text.replace(&reference, value);
                 }
+            }
+            let mut rest = text.clone();
+            while let Some(start) = rest.find("$(") {
+                let Some(end) = rest.get(start + 2..).and_then(|tail| tail.find(')')) else {
+                    break;
+                };
+                let name = rest.get(start + 2..start + 2 + end).unwrap_or_default();
+                if let Some(value) = installation.system.variable_ignoring_case(name) {
+                    let reference = format!("$({name})");
+                    text = text.replace(&reference, value);
+                }
+                rest = rest
+                    .get(start + 2 + end + 1..)
+                    .unwrap_or_default()
+                    .to_owned();
             }
             text
         };
@@ -761,10 +780,14 @@ impl ProjectLoader<'_> {
             dialect,
             mode,
             switches: dialect.switches(mode),
+            letter_switches: options.letter_switches(),
             defines: Arc::new(defines),
             base_directory,
             unit_directories,
-            include_directories: expand(&directories(&options.include_paths), cache),
+            include_directories: expand_keeping_missing(
+                &directories(&options.include_paths),
+                cache,
+            ),
             unit_scopes: if options.unit_scopes.is_empty() {
                 let framework: &[&str] = if project.uses_firemonkey {
                     &["Fmx"]
@@ -804,6 +827,8 @@ impl ProjectLoader<'_> {
         source_files.extend(project.main_source.clone());
         if extension(file) != "dproj" {
             source_files.extend([file.with_extension("dof"), file.with_extension("cfg")]);
+        } else {
+            source_files.extend(project.option_sets());
         }
         let executable_kind = if options.is_library || project.is_package {
             ExecutableKind::Library
@@ -1049,6 +1074,7 @@ impl ProjectLoader<'_> {
             dialect,
             mode,
             switches: arguments.switches(dialect, mode),
+            letter_switches: arguments.letter_switches.clone(),
             defines: Arc::new(defines),
             base_directory: directory.to_path_buf(),
             unit_scopes: arguments.namespaces,
@@ -1199,8 +1225,13 @@ fn existing_directories(
                 pattern.display()
             ));
         }
+        let missing = found.is_empty();
         for directory in found {
             push_unique(&mut directories, directory);
+        }
+        // Keep a missing folder so units are found once it appears, without restarting.
+        if missing && !pattern.to_string_lossy().contains(['*', '?']) {
+            push_unique(&mut directories, pattern.clone());
         }
     }
     directories

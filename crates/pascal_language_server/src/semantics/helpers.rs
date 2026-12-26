@@ -59,8 +59,15 @@ impl<'w> Semantics<'w> {
     /// The key of the type a helper extends.
     fn key_of_helper(&self, helper: DeclarationRef) -> Option<HelperKey> {
         let node = self.definition_node(helper)?;
-        let extended = self.structure_info(node, helper).helper_for.as_ref()?;
-        self.helper_keys(extended).into_iter().next()
+        let TypeKind::Structure(structure) = &self.type_node(node)?.kind else {
+            return None;
+        };
+        let extended = structure.helper_for?;
+        let was_resolving = self.is_resolving_helpers.replace(true);
+        let extended = super::resolver::Resolver::new(self, self.scope_of(helper), helper)
+            .resolve_type(extended);
+        self.is_resolving_helpers.set(was_resolving);
+        self.helper_keys(&extended).into_iter().next()
     }
 
     fn exported_helpers(&self, unit: UnitKey) -> &[(HelperKey, DeclarationRef)] {
@@ -122,6 +129,9 @@ impl<'w> Semantics<'w> {
     }
 
     pub(super) fn active_helpers(&self, ty: &Type, scope: &Scope) -> SmallVec<[DeclarationRef; 1]> {
+        if self.is_resolving_helpers.get() {
+            return SmallVec::new();
+        }
         let helpers = self.visible_helpers(scope);
         if helpers.0.is_empty() {
             return SmallVec::new();

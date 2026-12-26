@@ -8,7 +8,9 @@ use serde::Serialize;
 use super::{
     FeatureResult,
     cursor::Cursor,
-    source_edit::{CodeStyle, EditBuilder, Gap, indented, line_indentation, line_start},
+    source_edit::{
+        CodeStyle, EditBuilder, Gap, behind_line_comment, indented, line_indentation, line_start,
+    },
 };
 use crate::{
     semantics::{DeclarationRef, Type, source_text},
@@ -131,10 +133,10 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
                 continue;
             };
             // Skip forward class declarations (`TFoo = class;`).
-            if structure.end_token.is_none() && structure.members.is_empty() {
+            if structure.end_token.is_none() {
                 continue;
             }
-            if declaration.span.start <= token && token <= declaration.span.end {
+            if declaration.span.contains(token) {
                 let width = declaration
                     .span
                     .end
@@ -150,14 +152,26 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
 
     fn routine_declaration_at(&self, token: TokenIndex) -> Option<DeclarationId> {
         let tree = self.cursor.tree();
-        tree.declarations
-            .iter()
-            .find(|(_, declaration)| {
-                matches!(&declaration.kind, DeclarationKind::Procedure(routine) if routine.body.is_none() && declaration.parent.is_none())
-                    && declaration.span.start <= token
-                    && token <= declaration.span.end
-            })
-            .map(|(id, _)| id)
+        let mut best: Option<(DeclarationId, u32)> = None;
+        for (id, declaration) in tree.declarations.iter() {
+            let DeclarationKind::Procedure(routine) = &declaration.kind else {
+                continue;
+            };
+            if routine.body.is_some() || declaration.parent.is_some() {
+                continue;
+            }
+            if declaration.span.contains(token) {
+                let width = declaration
+                    .span
+                    .end
+                    .0
+                    .saturating_sub(declaration.span.start.0);
+                if best.is_none_or(|(_, best_width)| width < best_width) {
+                    best = Some((id, width));
+                }
+            }
+        }
+        best.map(|(id, _)| id)
     }
 
     fn routine_header_at(&self, token: TokenIndex) -> Option<DeclarationId> {
@@ -166,8 +180,7 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
             .iter()
             .find(|(_, declaration)| {
                 matches!(&declaration.kind, DeclarationKind::Procedure(routine) if !routine.qualifier.is_empty())
-                    && declaration.span.start <= token
-                    && token <= declaration.span.end
+                    && declaration.span.contains(token)
             })
             .map(|(id, _)| id)
     }
@@ -182,7 +195,7 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
             if routine.body.is_none() {
                 continue;
             }
-            if declaration.span.start <= token && token <= declaration.span.end {
+            if declaration.span.contains(token) {
                 let width = declaration
                     .span
                     .end
@@ -232,7 +245,7 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
         let is_interface = structure.kind.is_interface();
         let semantics = &self.cursor.semantics;
         let class_ref = DeclarationRef::new(self.cursor.unit(), class_id);
-        let class_name = semantics.spelled_name(class_ref);
+        let class_name = self.implementation_type_name(class_id);
 
         let mut existing_members: FxHashSet<Name> = FxHashSet::default();
         if let Ok(scope) = semantics
@@ -315,7 +328,31 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
                 && let Some(insert_at) =
                     property_clause_insert_offset(tree, member.span, self.cursor.view.file)
             {
-                builder.replace(insert_at..insert_at, clause_additions);
+                let mut addition = clause_additions.clone();
+                let follows_keyword = tree
+                    .tokens
+                    .iter()
+                    .find(|token| token.file == self.cursor.view.file && token.start == insert_at)
+                    .is_some_and(|token| {
+                        matches!(
+                            token.name.as_str(),
+                            "stored" | "default" | "nodefault" | "implements"
+                        )
+                    });
+                if follows_keyword {
+                    addition.push(' ');
+                }
+                if self
+                    .cursor
+                    .view
+                    .source
+                    .text
+                    .get(..insert_at as usize)
+                    .is_some_and(|before| before.ends_with(char::is_whitespace))
+                {
+                    addition = addition.trim_start().to_owned();
+                }
+                builder.replace(insert_at..insert_at, addition);
             }
 
             let params_text = self.property_parameters_text(property);
@@ -551,26 +588,18 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
             return;
         }
 
-        // If the class already has a `private` section, append right after the last private member.
-        if !is_interface {
-            let last_private = structure.members.iter().rev().copied().find(|&id| {
-                tree.declarations
-                    .get(id)
-                    .is_some_and(|decl| decl.visibility == Visibility::Private)
-            });
-            if let Some(last_id) = last_private
-                && let Some(decl) = tree.declarations.get(last_id)
-                && let Some(end_token) = decl
-                    .span
-                    .end
-                    .0
-                    .checked_sub(1)
-                    .and_then(|index| tree.token(TokenIndex(index)))
-                && end_token.file == self.cursor.view.file
-            {
-                builder.insert(end_token.end, Gap::NewLine, lines.join("\n"), Gap::NewLine);
-                return;
-            }
+        // If the class already has a `private` section, append inside it, behind a trailing comment.
+        if !is_interface
+            && let Some(offset) = private_section_insert_offset(
+                tree,
+                class_decl.span.start,
+                structure.end_token,
+                self.cursor.view.file,
+                text,
+            )
+        {
+            builder.insert(offset, Gap::NewLine, lines.join("\n"), Gap::NewLine);
+            return;
         }
 
         // Otherwise insert before `end` (for interfaces) or right after `class(...)` header with a
@@ -612,8 +641,8 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
             );
             if needs_restore_visibility {
                 let restored = match first_member.map(|first| first.visibility) {
-                    Some(Visibility::Published) => "published",
                     Some(Visibility::Protected) => "protected",
+                    Some(Visibility::Public) => "public",
                     _ => "public",
                 };
                 block.push_str(&format!("\n{class_indent}{}", self.keyword(restored)));
@@ -698,7 +727,7 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
                         .get(body.block)
                         .map_or(TokenIndex(0), |b| b.span.end)
             {
-                if statement.span.start <= token && token <= statement.span.end {
+                if statement.span.contains(token) {
                     candidate_assignment = Some((target, value));
                     break;
                 }
@@ -717,12 +746,9 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
         };
 
         // Case A: Event handler assignment (`Button1.OnClick := HandleClick;` where RHS is unresolved).
-        if let Some(handler_name) = simple_identifier(tree, rhs)
-            && let Some(rhs_token) = tree.expressions.get(rhs).map(|expr| expr.span.start)
-            && resolution.reference(rhs_token).is_none()
-            && let Some(lhs_info) = resolution.expression(lhs)
-            && let Type::Procedure(signature) = self.cursor.semantics.resolve_alias(&lhs_info.ty)
-            && signature.is_method
+        if let Some(handler_name) = handler_identifier(tree, rhs)
+            && let Some(handler_token) = handler_token(tree, rhs)
+            && resolution.reference(handler_token).is_none()
             && let Some(class_ref) = self
                 .cursor
                 .semantics
@@ -735,18 +761,32 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
                 tree.types.get(type_id).map(|node| &node.kind)
         {
             let class_name = self.cursor.semantics.spelled_name(class_ref);
-            let params_text = signature
-                .parameters
-                .iter()
-                .map(|param| self.cursor.semantics.render_parameter(param))
-                .collect::<Vec<_>>()
-                .join("; ");
+            let signature = resolution.expression(lhs).and_then(|lhs_info| {
+                match self.cursor.semantics.resolve_alias(&lhs_info.ty) {
+                    Type::Procedure(signature) if signature.is_method => Some(signature),
+                    _ => None,
+                }
+            });
+            let params_text = signature.as_ref().map_or_else(
+                || "Sender: TObject".to_owned(),
+                |signature| {
+                    signature
+                        .parameters
+                        .iter()
+                        .map(|param| self.cursor.semantics.render_parameter(param))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                },
+            );
             let param_list = if params_text.is_empty() {
                 String::new()
             } else {
                 format!("({params_text})")
             };
-            let (kw, result_suffix) = match &signature.result {
+            let (kw, result_suffix) = match signature
+                .as_ref()
+                .and_then(|signature| signature.result.as_ref())
+            {
                 Some(result) => (
                     self.keyword("function"),
                     format!(": {}", self.cursor.semantics.render_type(result)),
@@ -855,7 +895,7 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
                     .map_or(end_token.start, |t| t.start),
             );
             builder.insert(
-                end_token.end,
+                behind_line_comment(text, end_token.end),
                 Gap::NewLine,
                 format!("{indent}{var_name}: {type_text};"),
                 Gap::NewLine,
@@ -910,7 +950,7 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
                 && let Some(type_id) = ty.definition
                 && matches!(
                     tree.types.get(type_id).map(|node| &node.kind),
-                    Some(TypeKind::Structure(_))
+                    Some(TypeKind::Structure(structure)) if structure.end_token.is_some()
                 )
             {
                 Some((id, type_id))
@@ -972,6 +1012,22 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
             text.push('.');
         }
         text.push_str(tree.token_text(decl.name_token));
+        if !routine.type_parameters.is_empty() {
+            let parameters: Vec<&str> = routine
+                .type_parameters
+                .iter()
+                .filter_map(|parameter| tree.declarations.get(*parameter))
+                .map(|parameter| {
+                    tree.token_text(parameter.name_token)
+                        .trim_start_matches('&')
+                })
+                .collect();
+            if !parameters.is_empty() {
+                text.push('<');
+                text.push_str(&parameters.join(", "));
+                text.push('>');
+            }
+        }
         if !routine.parameters.is_empty() {
             let params: Vec<String> = routine
                 .parameters
@@ -1043,12 +1099,18 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
     }
 
     fn render_parameter_without_default(&self, param_id: DeclarationId) -> String {
-        let rendered = self
-            .cursor
-            .semantics
-            .render_declaration(DeclarationRef::new(self.cursor.unit(), param_id));
+        let tree = self.cursor.tree();
+        let rendered = tree
+            .declarations
+            .get(param_id)
+            .map(|declaration| source_text(tree, declaration.span))
+            .unwrap_or_else(|| {
+                self.cursor
+                    .semantics
+                    .render_declaration(DeclarationRef::new(self.cursor.unit(), param_id))
+            });
         match rendered.find(" = ") {
-            Some(index) => rendered[..index].to_owned(),
+            Some(index) => rendered[..index].trim_end().to_owned(),
             None => rendered,
         }
     }
@@ -1091,8 +1153,57 @@ impl<'a, 'w> CodeCompleter<'a, 'w> {
         }
 
         builder.insert(insert_at, Gap::EmptyLine, snippet, Gap::EmptyLine);
-        let moved_start = builder.moved_offset(insert_at);
-        first_body_inner_offset.map(|inner| moved_start + inner as u32 + 2)
+        let applied = builder.apply();
+        first_body_inner_offset.and_then(|inner| {
+            let begin = format!("{}\n{}", self.keyword("begin"), self.style.indentation);
+            applied
+                .find(&begin)
+                .map(|start| (start + begin.len()) as u32)
+                .or_else(|| {
+                    let moved_start = builder.moved_offset(insert_at);
+                    Some(moved_start + inner as u32)
+                })
+        })
+    }
+
+    fn implementation_type_name(&self, class_id: DeclarationId) -> String {
+        let tree = self.cursor.tree();
+        let mut names = Vec::new();
+        let mut current = Some(class_id);
+        while let Some(id) = current {
+            let Some(declaration) = tree.declarations.get(id) else {
+                break;
+            };
+            if !matches!(declaration.kind, DeclarationKind::Type(_)) {
+                break;
+            }
+            let mut name = tree
+                .token_text(declaration.name_token)
+                .trim_start_matches('&')
+                .to_owned();
+            if let DeclarationKind::Type(ty) = &declaration.kind
+                && !ty.type_parameters.is_empty()
+            {
+                let parameters: Vec<&str> = ty
+                    .type_parameters
+                    .iter()
+                    .filter_map(|parameter| tree.declarations.get(*parameter))
+                    .map(|parameter| {
+                        tree.token_text(parameter.name_token)
+                            .trim_start_matches('&')
+                    })
+                    .collect();
+                if !parameters.is_empty() {
+                    name.push('<');
+                    name.push_str(&parameters.join(", "));
+                    name.push('>');
+                }
+            }
+            names.push(name);
+            current = declaration.parent;
+        }
+        names.reverse();
+        names.join(".")
     }
 
     fn keyword(&self, word: &str) -> String {
@@ -1129,21 +1240,113 @@ fn simple_identifier(tree: &ParsedUnit, id: ExpressionId) -> Option<String> {
     }
 }
 
+fn handler_identifier(tree: &ParsedUnit, id: ExpressionId) -> Option<String> {
+    if let Some(name) = simple_identifier(tree, id) {
+        return Some(name);
+    }
+    let expr = tree.expressions.get(id)?;
+    match expr.kind {
+        ExpressionKind::Unary {
+            operator: crate::syntax::ast::UnaryOperator::AddressOf,
+            operand,
+        } => simple_identifier(tree, operand),
+        _ => None,
+    }
+}
+
+fn handler_token(tree: &ParsedUnit, id: ExpressionId) -> Option<TokenIndex> {
+    let expr = tree.expressions.get(id)?;
+    match expr.kind {
+        ExpressionKind::Name(_) => Some(expr.span.start),
+        ExpressionKind::Unary {
+            operator: crate::syntax::ast::UnaryOperator::AddressOf,
+            operand,
+        } => tree
+            .expressions
+            .get(operand)
+            .map(|operand| operand.span.start),
+        _ => None,
+    }
+}
+
 fn property_clause_insert_offset(
     tree: &ParsedUnit,
     span: crate::syntax::token::TokenSpan,
     file: FileIndex,
 ) -> Option<u32> {
+    for index in span.start.0..span.end.0 {
+        let Some(token) = tree.token(TokenIndex(index)) else {
+            continue;
+        };
+        if token.file != file {
+            continue;
+        }
+        let word = token.name.as_str();
+        if matches!(word, "stored" | "default" | "nodefault" | "implements") {
+            return Some(token.start);
+        }
+        if token.kind == TokenKind::Semicolon {
+            return Some(token.start);
+        }
+    }
     let last_index = span.end.0.checked_sub(1)?;
     let last = tree.token(TokenIndex(last_index))?;
-    if last.file != file {
-        return None;
+    (last.file == file).then_some(last.end)
+}
+
+fn private_section_insert_offset(
+    tree: &ParsedUnit,
+    class_start: TokenIndex,
+    end_token: Option<TokenIndex>,
+    file: FileIndex,
+    text: &str,
+) -> Option<u32> {
+    let end = end_token.unwrap_or(TokenIndex(tree.tokens.len() as u32));
+    let mut private_at = None;
+    for index in class_start.0..end.0 {
+        let token = tree.token(TokenIndex(index))?;
+        if token.file != file {
+            continue;
+        }
+        if token.name.as_str() == "private" {
+            private_at = Some(TokenIndex(index));
+            break;
+        }
+        if matches!(
+            token.name.as_str(),
+            "protected" | "public" | "published" | "strict"
+        ) {
+            return None;
+        }
     }
-    if last.kind == TokenKind::Semicolon {
-        Some(last.start)
-    } else {
-        Some(last.end)
+    let private_at = private_at?;
+    let mut insert_at = tree.token(private_at)?.end;
+    for index in (private_at.0 + 1)..end.0 {
+        let Some(token) = tree.token(TokenIndex(index)) else {
+            break;
+        };
+        if token.file != file {
+            continue;
+        }
+        if matches!(
+            token.name.as_str(),
+            "protected" | "public" | "published" | "strict"
+        ) || matches!(
+            token.kind,
+            TokenKind::Keyword(
+                Keyword::Procedure
+                    | Keyword::Function
+                    | Keyword::Constructor
+                    | Keyword::Destructor
+                    | Keyword::Property
+                    | Keyword::Class
+            )
+        ) {
+            break;
+        }
+        insert_at = token.end;
     }
+    Some(behind_line_comment(text, insert_at))
 }
 
 fn find_visibility_keyword_before(
@@ -1167,9 +1370,18 @@ fn implementation_insert_offset(
     class_name: Option<&str>,
 ) -> Option<u32> {
     let implementation = tree.implementation.as_ref()?;
+    let boundary = tree
+        .initialization
+        .or(tree.finalization)
+        .and_then(|id| tree.statements.get(id))
+        .and_then(|stmt| tree.token(stmt.span.start))
+        .filter(|token| token.file == file)
+        .map(|token| token.start);
+
     // If there are already bodies for this class, append right after the last one.
     if let Some(class_name) = class_name {
-        let target = Name::new(class_name);
+        let target = class_name.rsplit('.').next().unwrap_or(class_name);
+        let target = Name::new(target.split('<').next().unwrap_or(target));
         let last_class_body = implementation
             .declarations
             .iter()
@@ -1194,34 +1406,19 @@ fn implementation_insert_offset(
                 .checked_sub(1)
                 .and_then(|index| tree.token(TokenIndex(index)))
             && last.file == file
+            && boundary.is_none_or(|boundary| last.end <= boundary)
         {
             return Some(last.end);
         }
     }
 
-    // Otherwise append right after the last implementation declaration, or before `initialization` /
-    // `finalization` / `end.`.
-    if let Some(&last_id) = implementation.declarations.last()
-        && let Some(decl) = tree.declarations.get(last_id)
-        && let Some(last) = decl
-            .span
-            .end
-            .0
-            .checked_sub(1)
-            .and_then(|index| tree.token(TokenIndex(index)))
-        && last.file == file
-    {
-        return Some(last.end);
-    }
-
-    if let Some(init) = tree
-        .initialization
-        .or(tree.finalization)
-        .and_then(|id| tree.statements.get(id))
-        .and_then(|stmt| tree.token(stmt.span.start))
-        .filter(|token| token.file == file)
-    {
+    if let Some(init) = tree.tokens.iter().find(|token| {
+        token.file == file && token.kind == TokenKind::Keyword(Keyword::Initialization)
+    }) {
         return Some(init.start);
+    }
+    if let Some(boundary) = boundary {
+        return Some(boundary);
     }
 
     // Find the final `end` token of the unit.

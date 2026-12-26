@@ -363,15 +363,14 @@ impl Workspace {
         self.parses.dirty.get_mut().clear();
         self.parses.has_dirty.store(false, Ordering::Release);
         for slot in self.units.slots.iter() {
-            if !slot.is_tracked.swap(false, Ordering::AcqRel) {
-                slot.drop_trees(&self.parses.full_size);
-                let mut state = slot.state.lock();
-                let units = std::mem::take(&mut state.units);
-                *state = SlotState {
-                    units,
-                    ..SlotState::default()
-                };
-            }
+            slot.is_tracked.store(false, Ordering::Release);
+            slot.drop_trees(&self.parses.full_size);
+            let mut state = slot.state.lock();
+            let units = std::mem::take(&mut state.units);
+            *state = SlotState {
+                units,
+                ..SlotState::default()
+            };
         }
         self.files.unload_unused();
         self.parses.unit_dependent.get_mut().clear();

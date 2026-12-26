@@ -271,6 +271,7 @@ impl Installation {
             if file.options.ansi_strings {
                 arguments.ansi_strings = Some(true);
             }
+            file.options.apply_letter_switches(&mut arguments);
             arguments.extend(closure.usage_arguments());
             arguments.extend(package.options.own.arguments.clone());
             for change in &arguments.defines {
@@ -290,6 +291,7 @@ impl Installation {
                 dialect,
                 mode,
                 switches: arguments.switches(dialect, mode),
+                letter_switches: arguments.letter_switches.clone(),
                 defines: Arc::new(defines),
                 base_directory: file.directory(),
                 unit_directories: package.unit_directories.clone(),
@@ -403,6 +405,8 @@ pub struct ContextSettings {
     pub dialect: Dialect,
     pub mode: CompilerMode,
     pub switches: ModeSwitches,
+    /// Letter switches from the project and the command line, for `{$IFOPT}`.
+    pub letter_switches: Vec<(char, bool)>,
     pub defines: Arc<Defines>,
     /// The directory of the main source file or of the package.
     pub base_directory: PathBuf,
@@ -437,7 +441,9 @@ impl ContextSettings {
         self.hash_parsing(&mut hasher);
         self.base_directory.hash(&mut hasher);
         self.unit_directories.hash(&mut hasher);
+        self.include_directories.hash(&mut hasher);
         self.unit_scopes.hash(&mut hasher);
+        self.missing_packages.hash(&mut hasher);
         let mut units: Vec<_> = self.listed_units.iter().collect();
         units.sort();
         units.hash(&mut hasher);
@@ -447,6 +453,17 @@ impl ContextSettings {
         for package in &self.packages {
             package.file.path.hash(&mut hasher);
             package.unit_directories.hash(&mut hasher);
+            package.include_directories.hash(&mut hasher);
+            package.file_directories.hash(&mut hasher);
+            package.usage_directories.hash(&mut hasher);
+            package.usage_include_directories.hash(&mut hasher);
+            package.missing.hash(&mut hasher);
+            let mut units: Vec<_> = package.units.iter().collect();
+            units.sort_by(|left, right| left.0.cmp(right.0));
+            for (name, unit) in units {
+                name.hash(&mut hasher);
+                unit.file.hash(&mut hasher);
+            }
         }
         hasher.finish()
     }
@@ -455,6 +472,7 @@ impl ContextSettings {
         self.dialect.hash(hasher);
         self.mode.hash(hasher);
         self.switches.hash(hasher);
+        self.letter_switches.hash(hasher);
         self.defines.hash(hasher);
         self.include_directories.hash(hasher);
     }
@@ -557,8 +575,21 @@ impl CompilationContext {
         key: ContextKey,
         settings: ContextSettings,
     ) -> Arc<Self> {
+        let mut hasher = rustc_hash::FxHasher::default();
+        settings.fingerprint().hash(&mut hasher);
+        for directory in settings
+            .unit_directories
+            .iter()
+            .chain(&settings.include_directories)
+        {
+            installation
+                .directories
+                .listing(directory)
+                .exists()
+                .hash(&mut hasher);
+        }
         Arc::new(Self {
-            fingerprint: settings.fingerprint(),
+            fingerprint: hasher.finish(),
             key,
             settings,
             installation,
@@ -594,6 +625,7 @@ impl CompilationContext {
             defines: settings.defines.clone(),
             depth,
             dialect: settings.dialect,
+            letter_switches: settings.letter_switches.clone(),
         }
     }
 

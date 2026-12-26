@@ -81,6 +81,8 @@ module.exports = grammar({
 		$._missingValue,
 		$._missingOperand,
 		$._missingStatement,
+		// Zero-width: an anonymous routine whose `begin` is not written yet.
+		$._missingLambdaBody,
 		$._missingClose,
 		// Zero-width: a declaration stops after its name, or there is no semicolon after a routine header or
 		// colon after a case label.
@@ -477,7 +479,7 @@ module.exports = grammar({
 		lambda: $ => seq(
 			$._lambdaHeader,
 			field('local', repeat($._localDefinition)),
-			field('body', $.block),
+			field('body', choice($.block, $._missingLambdaBody)),
 		),
 		_lambdaHeader: $ => seq(
 			choice($.kProcedure, $.kFunction),

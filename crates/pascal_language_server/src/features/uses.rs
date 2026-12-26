@@ -22,7 +22,7 @@ use crate::{
 /// These have to be initialized before all others, in this order.
 const FIRST_UNITS: &[&str] = &["cmem", "sharedmem", "lineinfo", "heaptrc", "cthreads"];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UsesSection {
     /// In a program the only one.
     Main,
@@ -342,6 +342,104 @@ pub fn remove_unit(
     remove_entry(parsed, clause, used.index)
 }
 
+/// The changes that take every unused unit out, without overlapping edits.
+pub fn remove_unused_units(parsed: &ParsedUnit, unused: &[UnusedUnit]) -> Vec<UsesEdit> {
+    let mut by_clause: FxHashMap<(UsesSection, usize), Vec<usize>> = FxHashMap::default();
+    for entry in unused {
+        by_clause
+            .entry((entry.section, entry.used.clause))
+            .or_default()
+            .push(entry.used.index);
+    }
+    let mut edits = Vec::new();
+    for ((section_kind, clause_index), mut indices) in by_clause {
+        let Some(clause) =
+            section(parsed, section_kind).and_then(|section| section.uses.get(clause_index))
+        else {
+            continue;
+        };
+        indices.sort_unstable();
+        indices.dedup();
+        if indices.len() == clause.units.len() {
+            if let Some(first) = unused
+                .iter()
+                .find(|entry| entry.section == section_kind && entry.used.clause == clause_index)
+                && let Some(edit) = remove_unit(parsed, section_kind, &first.used)
+            {
+                // Removing every unit of a plain clause takes the clause with it.
+                if clause.units.len() == 1 {
+                    edits.push(edit);
+                    continue;
+                }
+                let range_of = |span: TokenSpan| {
+                    let first = parsed.token(span.start)?;
+                    let last = parsed.token(TokenIndex(span.end.0.checked_sub(1)?))?;
+                    (first.file == last.file).then_some((first.file, first.start..last.end))
+                };
+                if let Some((file, whole)) = range_of(clause.span) {
+                    let text = text_of(parsed, file);
+                    let clause_text = text
+                        .get(whole.start as usize..whole.end as usize)
+                        .unwrap_or_default();
+                    if !clause_text.contains("{$") {
+                        let start = source_edit::line_start(text, whole.start);
+                        let end = source_edit::line_end(text, whole.end);
+                        let behind = text.get(end as usize..).unwrap_or_default();
+                        let blank = behind.len() - behind.trim_start_matches(['\r', '\n']).len();
+                        edits.push(UsesEdit {
+                            file,
+                            range: start..end + blank as u32,
+                            before: Gap::None,
+                            text: String::new(),
+                            after: Gap::None,
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
+        let mut ranges = Vec::new();
+        let mut file = None;
+        for index in indices {
+            let Some(unit) = unused.iter().find(|entry| {
+                entry.section == section_kind
+                    && entry.used.clause == clause_index
+                    && entry.used.index == index
+            }) else {
+                continue;
+            };
+            if let Some(edit) = remove_unit(parsed, section_kind, &unit.used) {
+                file = Some(edit.file);
+                ranges.push(edit.range);
+            }
+        }
+        let Some(file) = file else {
+            continue;
+        };
+        ranges.sort_by_key(|range| range.start);
+        let mut merged: Vec<Range<u32>> = Vec::new();
+        for range in ranges {
+            if let Some(last) = merged.last_mut()
+                && range.start <= last.end
+            {
+                last.end = last.end.max(range.end);
+            } else {
+                merged.push(range);
+            }
+        }
+        for range in merged {
+            edits.push(UsesEdit {
+                file,
+                range,
+                before: Gap::None,
+                text: String::new(),
+                after: Gap::None,
+            });
+        }
+    }
+    edits
+}
+
 fn remove_entry(parsed: &ParsedUnit, clause: &UsesClause, index: usize) -> Option<UsesEdit> {
     let entry = clause.units.get(index)?;
     let range_of = |span: TokenSpan| {
@@ -376,8 +474,29 @@ fn remove_entry(parsed: &ParsedUnit, clause: &UsesClause, index: usize) -> Optio
                     .all(|character| character.is_whitespace() || character == ',')
             })
     };
+    let adjacent_comma_after = text
+        .get(own.end as usize..)
+        .map(|behind| behind.trim_start())
+        .is_some_and(|behind| behind.starts_with(','));
+    let adjacent_comma_before = text
+        .get(..own.start as usize)
+        .map(|before| before.trim_end())
+        .is_some_and(|before| before.ends_with(','));
+    if !adjacent_comma_after && !adjacent_comma_before && clause.units.len() > 1 {
+        return Some(removal(own));
+    }
     if clause.units.len() == 1 {
         let (_, whole) = range_of(clause.span)?;
+        let clause_text = text
+            .get(whole.start as usize..whole.end as usize)
+            .unwrap_or_default();
+        let keeps_directives = clause_text.contains("{$")
+            || parsed.inactive_ranges.iter().any(|range| {
+                range.file == file && range.start < whole.end && whole.start < range.end
+            });
+        if keeps_directives {
+            return Some(removal(own));
+        }
         let start = source_edit::line_start(text, whole.start);
         let is_alone = is_plain(start..whole.start)
             && is_plain(whole.end..source_edit::line_end(text, whole.end));
@@ -551,12 +670,18 @@ pub fn unused_units(semantics: &Semantics, unit: UnitKey) -> Cancellable<Vec<Unu
         }
     }
     candidates.retain(|candidate| {
-        candidate.used.unit.is_some_and(|used| {
-            !referenced.contains(&used)
-                && !referenced
-                    .iter()
-                    .any(|other| workspace.is_same_file(*other, used))
-        })
+        let inactive = parsed.token(candidate.span.start).is_some_and(|token| {
+            parsed.inactive_ranges.iter().any(|range| {
+                range.file == token.file && range.start <= token.start && token.start < range.end
+            })
+        });
+        !inactive
+            && candidate.used.unit.is_some_and(|used| {
+                !referenced.contains(&used)
+                    && !referenced
+                        .iter()
+                        .any(|other| workspace.is_same_file(*other, used))
+            })
     });
     if candidates.is_empty() {
         return Ok(candidates);

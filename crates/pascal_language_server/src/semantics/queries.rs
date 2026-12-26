@@ -616,6 +616,54 @@ impl<'w> Semantics<'w> {
         }
         self.finish(methods)
     }
+
+    /// The original property and every `property Name;` that repeats it.
+    pub fn related_properties(
+        &self,
+        property: DeclarationRef,
+        search: SearchScope,
+    ) -> Cancellable<Vec<DeclarationRef>> {
+        let (typed, _) = self.full_property(property);
+        let Some(found) = self.declaration(typed) else {
+            return Ok(Vec::new());
+        };
+        let name = found.name;
+        let mut properties = vec![typed];
+        let mut push = |declaration: DeclarationRef| {
+            if !properties.contains(&declaration) {
+                properties.push(declaration);
+            }
+        };
+        let mut current = property;
+        for _ in 0..32 {
+            match self.inherited_property(current) {
+                Some((parent, _)) => {
+                    push(parent);
+                    current = parent;
+                }
+                None => break,
+            }
+        }
+        if let Some(owner) = self.parent(typed) {
+            push(typed);
+            for descendant in self.descendants(owner, search)? {
+                let Some(info) = self.structure_info_of(&self.type_of_declaration(descendant))
+                else {
+                    continue;
+                };
+                for (_, id) in info.names.get(name) {
+                    let other = DeclarationRef::new(descendant.unit, *id);
+                    if self
+                        .declaration(other)
+                        .is_some_and(|member| matches!(member.kind, DeclarationKind::Property(_)))
+                    {
+                        push(other);
+                    }
+                }
+            }
+        }
+        self.finish(properties)
+    }
 }
 
 /// The declaration of a section that contains a token.

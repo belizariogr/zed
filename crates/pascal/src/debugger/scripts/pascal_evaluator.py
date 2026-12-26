@@ -53,6 +53,28 @@ from pascal_types import (
 
 MASK_64 = 0xFFFFFFFFFFFFFFFF
 
+# TObject methods whose Self is a class reference. The runtime library usually has no DWARF.
+TOBJECT_CLASS_METHODS = frozenset({
+    "initinstance",
+    "newinstance",
+    "freeinstance",
+    "classtype",
+    "classname",
+    "classnameis",
+    "classparent",
+    "classinfo",
+    "instancesize",
+    "inheritsfrom",
+    "getinterface",
+    "getinterfaceentry",
+    "getinterfacetable",
+    "unitname",
+    "qualifiedclassname",
+    "methodaddress",
+    "methodname",
+    "safecallexception",
+})
+
 TOKEN = re.compile(
     r"""\s*(?:
     (?P<exception>\$exception\b)
@@ -306,6 +328,13 @@ class Evaluator:
         if isinstance(resolved, Value):
             return resolved
         if isinstance(resolved, TypeReference):
+            if resolved.type.kind == CLASS:
+                vmt = self.class_vmt(resolved.type)
+                if vmt:
+                    return Value(
+                        Type(CLASS_REFERENCE, "TClass", self.backend.pointer_size),
+                        literal=vmt,
+                    )
             return text_value("type %s" % self.reader.type_name(resolved.type))
         if isinstance(resolved, ProcedureReference):
             return self.call(resolved, [])
@@ -366,6 +395,49 @@ class Evaluator:
     def type_named(self, name):
         return self.backend.find_type(name) or builtin_type(name, self.backend.pointer_size)
 
+    def class_vmt(self, type_):
+        name = (type_.runtime_name or type_.name or "").split("<")[0]
+        if not name:
+            return 0
+        try:
+            from pascal_gdb_symbols import SYMBOLS, symbol_address
+        except ImportError:
+            return 0
+        SYMBOLS.update()
+        units = list(SYMBOLS.type_units.get(name.upper(), []))
+        visible = getattr(self.backend, "visible_units", None)
+        if visible is not None:
+            units.extend(visible())
+        for unit in units:
+            for symbol in (
+                "VMT_$%s_$$_%s" % (unit.upper(), name.upper()),
+                "VMT_$P$%s_$$_%s" % (unit.upper(), name.upper()),
+            ):
+                address = symbol_address(symbol)
+                if address:
+                    return address
+        return 0
+
+    def method_uses_class_reference(self, procedure):
+        try:
+            import gdb
+        except ImportError:
+            return False
+        try:
+            # Mangled linker names are not GDB symbols; the DWARF of the function is at its address.
+            block = gdb.block_for_pc(procedure.address)
+            function = block.function if block is not None else None
+            if function is not None and function.type is not None:
+                fields = function.type.fields()
+                if fields:
+                    type_name = fields[0].type.name or str(fields[0].type)
+                    return "__vtbl_ptr_type" in type_name or "vtbl" in type_name.lower()
+            # The runtime library is usually built without debug information.
+            name = (procedure.signature or "").partition("$$")[0].split("$", 1)[0].lower()
+            return name in TOBJECT_CLASS_METHODS
+        except (RuntimeError, AttributeError, TypeError, gdb.error):
+            return False
+
     # Members
 
     def resolve_member(self, tree, name):
@@ -379,6 +451,20 @@ class Evaluator:
                 member = Value(owner.type, literal=ordinals[0]) if ordinals else None
             elif owner.type.kind == CLASS:
                 member = self.backend.lookup_static(owner.type, name)
+                if member is None:
+                    vmt = self.class_vmt(owner.type)
+                    if vmt:
+                        class_reference = Value(
+                            Type(CLASS_REFERENCE, "TClass", self.backend.pointer_size),
+                            literal=vmt,
+                        )
+                        methods = self.backend.find_methods(
+                            self.reader.type_name(owner.type), name
+                        )
+                        if methods:
+                            member = ProcedureReference(name, methods, class_reference)
+                        if member is None:
+                            member = self.class_reference_member(class_reference, name.lower())
             owner_name = self.reader.type_name(owner.type)
         else:
             owner = self.as_value(owner)
@@ -501,7 +587,12 @@ class Evaluator:
             for class_name in classes:
                 candidates = self.backend.find_methods(class_name, method)
                 if candidates:
-                    reference = ProcedureReference(method, candidates, Value(value.type, literal=instance))
+                    self_value = instance
+                    if self.method_uses_class_reference(candidates[0]):
+                        self_value = self.reader.object_vmt(instance) or instance
+                    reference = ProcedureReference(
+                        method, candidates, Value(value.type, literal=self_value)
+                    )
                     if property_ is not None and property_.index:
                         return self.call(reference, [self.value_of(Parser(property_.index).parse())])
                     return reference

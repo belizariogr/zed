@@ -209,6 +209,13 @@ impl SystemEnvironment {
             .or_else(|| self.variable(&name.to_uppercase()))
     }
 
+    /// Every environment variable, for expanding `$(Name)` in project files.
+    pub fn variables(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.variables
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
     /// The directories of `PATH`.
     pub fn executable_directories(&self) -> Vec<PathBuf> {
         self.variable("PATH")

@@ -369,10 +369,12 @@ fn read_run_parameters(node: Option<Node>) -> Vec<LazarusRunParameters> {
 fn read_active_build_mode(session: &Path) -> Result<Option<String>> {
     let file = XmlFile::read(session)?;
     let document = file.parse()?;
-    Ok(value(
-        document.root_element(),
-        "ProjectSession/BuildModes/Active",
-    ))
+    let root = document.root_element();
+    let Some(modes) = descend(root, "ProjectSession/BuildModes") else {
+        return Ok(None);
+    };
+    // Lazarus writes the mode as an attribute of `BuildModes`. Older files used a child element.
+    Ok(attribute(modes, "Active").or_else(|| value(modes, "Active")))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

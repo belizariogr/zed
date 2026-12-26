@@ -3347,8 +3347,17 @@
           "type": "FIELD",
           "name": "body",
           "content": {
-            "type": "SYMBOL",
-            "name": "block"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "block"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_missingLambdaBody"
+              }
+            ]
           }
         }
       ]
@@ -9605,6 +9614,10 @@
     {
       "type": "SYMBOL",
       "name": "_missingStatement"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_missingLambdaBody"
     },
     {
       "type": "SYMBOL",

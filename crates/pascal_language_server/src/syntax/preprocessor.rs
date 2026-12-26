@@ -145,6 +145,7 @@ pub fn set_mode_switch(switches: &mut ModeSwitches, name: &str, enabled: bool) -
         }
         "nestedprocvars" => ModeSwitches::NESTED_PROCEDURE_VARIABLES,
         "advancedrecords" => ModeSwitches::ADVANCED_RECORDS,
+        "macros" => ModeSwitches::MACROS,
         "typehelpers" => ModeSwitches::TYPE_HELPERS,
         "multihelpers" => ModeSwitches::MULTI_HELPERS,
         "prefixedattributes" => ModeSwitches::PREFIXED_ATTRIBUTES,
@@ -432,6 +433,9 @@ pub struct ParseOptions {
     pub defines: Arc<Defines>,
     pub depth: ParseDepth,
     pub dialect: Dialect,
+    /// Letter switches set by the project or the command line, applied after the defaults.
+    /// Each entry is `(letter, enabled)`, later entries win.
+    pub letter_switches: Vec<(char, bool)>,
 }
 
 impl ParseOptions {
@@ -442,6 +446,7 @@ impl ParseOptions {
             defines,
             depth: ParseDepth::Full,
             dialect,
+            letter_switches: Vec::new(),
         }
     }
 }
@@ -723,6 +728,9 @@ impl<'a> Preprocessor<'a> {
         }
         let has_long_strings = self.switches.contains(ModeSwitches::ANSI_STRINGS);
         self.set_letter_switch('H', has_long_strings);
+        for &(letter, enabled) in &self.options.letter_switches {
+            self.apply_letter_switch(letter.to_ascii_uppercase(), enabled);
+        }
         self.define_mode_symbols(None);
         self.switches_changed();
     }
@@ -919,14 +927,13 @@ impl<'a> Preprocessor<'a> {
                 kind == TokenKind::LeftBracket
             }
             TokenKind::Equal => self.section != Section::Types,
+            TokenKind::Semicolon | TokenKind::At => true,
             TokenKind::Identifier
             | TokenKind::Integer
             | TokenKind::Float
             | TokenKind::String
             | TokenKind::Caret
             | TokenKind::Colon
-            | TokenKind::Semicolon
-            | TokenKind::At
             | TokenKind::Ellipsis
             | TokenKind::AsmText
             | TokenKind::Unknown
@@ -1200,8 +1207,11 @@ impl<'a> Preprocessor<'a> {
         macro_site: Option<FileRange>,
     ) {
         let argument = directive.argument.as_str();
-        let is_letter_switch =
-            directive.name.len() == 1 && argument.starts_with(['+', '-']) && !directive.has_blank;
+        let is_letter_switch = directive.name.len() == 1
+            && !directive.has_blank
+            && (argument.starts_with(['+', '-'])
+                || argument.starts_with(|character: char| character.is_ascii_digit())
+                || argument.contains(','));
         if is_letter_switch {
             self.letter_switch_list(&directive.name, argument);
             return;
@@ -1341,12 +1351,21 @@ impl<'a> Preprocessor<'a> {
         let mut letter = first.chars().next();
         let mut rest = argument;
         while let Some(current) = letter.take() {
-            let enabled = rest.starts_with('+');
-            if !enabled && !rest.starts_with('-') {
-                break;
+            let current = current.to_ascii_uppercase();
+            if rest.starts_with(|character: char| character.is_ascii_digit()) {
+                // `{$A8}` sets the alignment; the number itself is not a switch.
+                let digits = rest
+                    .find(|character: char| !character.is_ascii_digit())
+                    .unwrap_or(rest.len());
+                rest = rest.get(digits..).unwrap_or_default().trim_start();
+            } else {
+                let enabled = rest.starts_with('+');
+                if !enabled && !rest.starts_with('-') {
+                    break;
+                }
+                self.apply_letter_switch(current, enabled);
+                rest = rest.get(1..).unwrap_or_default().trim_start();
             }
-            self.apply_letter_switch(current.to_ascii_uppercase(), enabled);
-            rest = rest.get(1..).unwrap_or_default().trim_start();
             if let Some(following) = rest.strip_prefix(',') {
                 let following = following.trim_start().trim_start_matches('$');
                 let mut characters = following.chars();
@@ -1956,31 +1975,45 @@ impl EvaluationContext for Preprocessor<'_> {
         let interned = Name::new(name);
         let own_value = self
             .tokens
-            .windows(4)
+            .windows(2)
+            .enumerate()
             .rev()
-            .find_map(|tokens| match tokens {
-                [constant, equal, value, end]
-                    if constant.name == interned
-                        && constant.kind == TokenKind::Identifier
-                        && equal.kind == TokenKind::Equal
-                        && end.kind == TokenKind::Semicolon
-                        && !value.from_macro =>
+            .find_map(|(index, tokens)| {
+                let [constant, equal] = tokens else {
+                    return None;
+                };
+                if constant.name != interned
+                    || constant.kind != TokenKind::Identifier
+                    || equal.kind != TokenKind::Equal
                 {
-                    let is_literal = matches!(
-                        value.kind,
-                        TokenKind::Integer | TokenKind::Float | TokenKind::String
-                    ) || matches!(value.name, names::TRUE | names::FALSE);
-                    is_literal.then_some(value)
+                    return None;
                 }
-                _ => None,
+                let value = self.tokens.get(index + 2)?;
+                if value.from_macro {
+                    return None;
+                }
+                let mut end = value.end;
+                let mut depth = 0usize;
+                for token in self.tokens.get(index + 2..)? {
+                    match token.kind {
+                        TokenKind::LeftParen | TokenKind::LeftBracket => depth += 1,
+                        TokenKind::RightParen | TokenKind::RightBracket => {
+                            depth = depth.saturating_sub(1);
+                        }
+                        TokenKind::Semicolon if depth == 0 => {
+                            let text = self.files.get(value.file.0 as usize)?.text.as_ref();
+                            return text.get(value.start as usize..end as usize).map(Arc::from);
+                        }
+                        _ => {}
+                    }
+                    if token.file != value.file {
+                        return None;
+                    }
+                    end = token.end;
+                }
+                None
             });
-        if let Some(value) = own_value {
-            let text = &self.files.get(value.file.0 as usize)?.text;
-            return text
-                .get(value.start as usize..value.end as usize)
-                .map(Arc::from);
-        }
-        self.includes.constant_value(name)
+        own_value.or_else(|| self.includes.constant_value(name))
     }
 
     fn is_declared(&self, name: &str) -> bool {

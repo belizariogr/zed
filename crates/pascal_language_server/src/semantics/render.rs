@@ -461,6 +461,20 @@ impl Semantics<'_> {
         };
         format!("{class}{keyword} {name}{type_parameters}{parameters}{result}")
     }
+
+    /// The type parameters, arguments and result of a routine, without its keyword or name.
+    pub fn render_signature_tail(&self, signature: &Signature) -> String {
+        let Some(declaration) = signature.routine else {
+            return self.render_procedural_type(signature, 0);
+        };
+        let type_parameters = self.render_type_parameters(declaration);
+        let parameters = self.render_parameters(signature, 0);
+        let result = match &signature.result {
+            Some(result) if !signature.is_constructor => format!(": {}", self.render_type(result)),
+            _ => String::new(),
+        };
+        format!("{type_parameters}{parameters}{result}")
+    }
 }
 
 fn routine_keyword(routine: &ProcedureDeclaration) -> &'static str {

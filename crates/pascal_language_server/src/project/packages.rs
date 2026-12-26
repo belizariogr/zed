@@ -402,15 +402,40 @@ impl EvaluatedPackage {
 
 /// Existing directories for the entries of a search path, with their spelling on disk.
 pub fn expand(patterns: &[PathBuf], cache: &DirectoryCache) -> Vec<PathBuf> {
+    expand_search_path(patterns, cache, false)
+}
+
+/// Like [`expand`], but keeps folders which do not exist yet, so they are searched once they appear.
+pub fn expand_keeping_missing(patterns: &[PathBuf], cache: &DirectoryCache) -> Vec<PathBuf> {
+    expand_search_path(patterns, cache, true)
+}
+
+fn expand_search_path(
+    patterns: &[PathBuf],
+    cache: &DirectoryCache,
+    keep_missing: bool,
+) -> Vec<PathBuf> {
     let mut directories = Vec::new();
     for pattern in patterns {
+        let mut found = false;
         for directory in cache.expand_directories(pattern) {
             if let Some(directory) = cache.find_directory(&directory) {
                 push_unique(&mut directories, directory);
+                found = true;
+            } else if keep_missing && !is_directory_pattern(&directory) {
+                push_unique(&mut directories, directory);
+                found = true;
             }
+        }
+        if keep_missing && !found && !is_directory_pattern(pattern) {
+            push_unique(&mut directories, pattern.clone());
         }
     }
     directories
+}
+
+fn is_directory_pattern(path: &Path) -> bool {
+    path.to_string_lossy().contains(['*', '?'])
 }
 
 /// The packages a project or package uses, directly and indirectly.

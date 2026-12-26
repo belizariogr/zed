@@ -7,10 +7,12 @@ use super::{
     constant_values::{self, Value},
     cursor::{Cursor, Named},
     documentation::markdown,
+    forms::FormCursor,
     navigation::{declaration_of_type, type_at},
+    uri_of_path,
 };
 use crate::{
-    semantics::{DeclarationRef, Definition, Semantics, Type, source_text},
+    semantics::{DeclarationRef, Definition, Primitive, Semantics, Type, source_text},
     syntax::{
         ast::{
             DeclarationKind, ProcedureDirective, ProcedureKind, PropertyDeclaration, StructureKind,
@@ -31,6 +33,9 @@ pub fn hover(
     workspace: &Workspace,
     position: &TextDocumentPositionParams,
 ) -> FeatureResult<Option<Hover>> {
+    if let Some(form) = FormCursor::new(workspace, position)? {
+        return hover_form(workspace, &form);
+    }
     let Some(cursor) = Cursor::new(workspace, position)? else {
         return Ok(None);
     };
@@ -87,6 +92,59 @@ pub fn hover(
         }),
         range: Some(cursor.view.range(named.range)),
     }))
+}
+
+fn hover_form(workspace: &Workspace, form: &FormCursor<'_>) -> FeatureResult<Option<Hover>> {
+    let Some(reference) = form.reference()? else {
+        return Ok(None);
+    };
+    let semantics = Semantics::new(workspace);
+    let Some(declaration) = reference.definition.declaration() else {
+        return Ok(None);
+    };
+    let Some(found) = semantics.declaration(declaration) else {
+        return Ok(None);
+    };
+    let tree = semantics.tree_of(declaration);
+    let Some(token) = tree.token(found.name_token) else {
+        return Ok(None);
+    };
+    let Some((path, range)) = workspace.locate(tree, token.range()) else {
+        return Ok(None);
+    };
+    let Some(uri) = uri_of_path(&path) else {
+        return Ok(None);
+    };
+    hover(
+        workspace,
+        &TextDocumentPositionParams::new(lsp_types::TextDocumentIdentifier::new(uri), range.start),
+    )
+}
+
+fn untyped_constant_type(
+    semantics: &Semantics<'_>,
+    declaration: DeclarationRef,
+    value: Option<&Value>,
+) -> Type {
+    let declared = semantics.declared_type(declaration);
+    let Some(Value::Integer(number)) = value else {
+        return declared;
+    };
+    if !matches!(
+        semantics.base_type(&declared),
+        Type::Primitive(primitive) if primitive.is_integer()
+    ) {
+        return declared;
+    }
+    Type::Primitive(
+        if *number >= i32::MIN as i128 && *number <= i32::MAX as i128 {
+            Primitive::Integer
+        } else if *number >= i64::MIN as i128 && *number <= i64::MAX as i128 {
+            Primitive::Int64
+        } else {
+            Primitive::UInt64
+        },
+    )
 }
 
 fn shortened(mut text: String) -> String {
@@ -148,7 +206,9 @@ fn signature(
     };
     Ok(match &found.kind {
         DeclarationKind::Constant(constant) => {
-            let value = constant_values::value_of(semantics, declaration)
+            let computed = constant_values::value_of(semantics, declaration);
+            let value = computed
+                .as_ref()
                 .map(|value| value.render(semantics))
                 .filter(|value| {
                     let written = constant
@@ -160,7 +220,7 @@ fn signature(
             let ty = constant
                 .ty
                 .is_none()
-                .then(|| semantics.declared_type(declaration))
+                .then(|| untyped_constant_type(semantics, declaration, computed.as_ref()))
                 .filter(|ty| !ty.is_unknown() && !constant.is_resource_string)
                 .map(|ty| semantics.render_type(&ty));
             match (ty, value) {
@@ -756,5 +816,289 @@ mod tests {
         let text = text(&fixture, "B");
         assert!(text.starts_with("```pascal\nunit B\n```\n\n`"), "{text}");
         assert!(text.ends_with("b.pas`\n\nReads things."), "{text}");
+    }
+
+    #[test]
+    fn helper_for_a_nested_type_does_not_cycle() {
+        let fixture = Fixture::new(&[(
+            "a.pas",
+            "unit A;\n{$mode objfpc}{$H+}\ninterface\n\
+             type\n\
+             \x20 TConnection = class\n\
+             \x20   type TState = (stIdle, stBusy);\n\
+             \x20 end;\n\
+             \x20 TStateHelper = type helper for TConnection.TState\n\
+             \x20   function Name: string;\n\
+             \x20 end;\n\
+             var State: TConnection.TState;\n\
+             implementation\n\
+             function TStateHelper.Name: string;\n\
+             begin\n\
+             \x20 Result := '';\n\
+             end;\n\
+             begin\n\
+             \x20 State.«Name»Name;\n\
+             end.\n",
+        )]);
+        let text = text(&fixture, "Name");
+        assert!(text.contains("TStateHelper.Name"), "{text}");
+    }
+
+    #[test]
+    fn result_of_a_generic_method_body() {
+        let fixture = Fixture::new(&[(
+            "a.pas",
+            "unit A;\n{$mode objfpc}{$H+}\ninterface\n\
+             type\n\
+             \x20 TOuter = class\n\
+             \x20   type TInner = record Count: Integer; end;\n\
+             \x20   function Get: TInner;\n\
+             \x20 end;\n\
+             implementation\n\
+             function TOuter.Get: TInner;\n\
+             begin\n\
+             \x20 Get.«Count»Count := 1;\n\
+             end;\n\
+             end.\n",
+        )]);
+        let text = text(&fixture, "Count");
+        assert!(text.contains("Count: Integer"), "{text}");
+    }
+
+    #[test]
+    fn implementation_keeps_the_units_own_interface_names() {
+        let fixture = Fixture::new(&[
+            (
+                "b.pas",
+                "unit B;\ninterface\nconst Value = 2;\nimplementation\nend.\n",
+            ),
+            (
+                "a.pas",
+                "unit A;\ninterface\nconst Value = 1;\n\
+                 implementation\nuses B;\n\
+                 var Shown: Integer;\n\
+                 begin\n\
+                 \x20 Shown := «Value»Value;\n\
+                 end.\n",
+            ),
+        ]);
+        let text = text(&fixture, "Value");
+        assert!(text.contains("const Value = 1"), "{text}");
+    }
+
+    #[test]
+    fn a_dotted_unit_does_not_hide_the_prefix_unit() {
+        let fixture = Fixture::new(&[
+            (
+                "system.pas",
+                "unit System;\ninterface\nprocedure Delete;\nimplementation\nprocedure Delete;\nbegin\nend;\nend.\n",
+            ),
+            (
+                "system.sysutils.pas",
+                "unit System.SysUtils;\ninterface\nimplementation\nend.\n",
+            ),
+            (
+                "p.pas",
+                "program P;\nuses System.SysUtils;\nbegin\n  System.«Delete»Delete;\nend.\n",
+            ),
+        ]);
+        let text = text(&fixture, "Delete");
+        assert!(
+            text.contains("procedure Delete") || text.contains("procedure System.Delete"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn nested_enum_values_of_a_class() {
+        let fixture = Fixture::new(&[(
+            "a.pas",
+            "unit A;\n{$mode delphi}\ninterface\n\
+             type\n\
+             \x20 TBox = class\n\
+             \x20 public\n\
+             \x20   type TKind = (Idle, Busy);\n\
+             \x20   Kind: TKind;\n\
+             \x20   procedure SetIdle;\n\
+             \x20 end;\n\
+             implementation\n\
+             procedure TBox.SetIdle;\n\
+             begin\n\
+             \x20 Kind := «Idle»Idle;\n\
+             end;\n\
+             end.\n",
+        )]);
+        let text = text(&fixture, "Idle");
+        assert!(text.contains("Idle"), "{text}");
+    }
+
+    #[test]
+    fn with_inside_begin_prefers_the_field() {
+        let fixture = Fixture::new(&[(
+            "a.pas",
+            "unit A;\n{$mode objfpc}{$H+}\ninterface\n\
+             type TRec = record Count: Integer; end;\n\
+             function Count(R: TRec): Integer;\n\
+             implementation\n\
+             function Count(R: TRec): Integer;\n\
+             begin\n\
+             \x20 with R do begin\n\
+             \x20   «Count»Count := 1;\n\
+             \x20 end;\n\
+             end;\n\
+             end.\n",
+        )]);
+        let text = text(&fixture, "Count");
+        assert!(text.contains("Count: Integer"), "{text}");
+    }
+
+    #[test]
+    fn generic_array_create_and_procedural_field() {
+        let fixture = Fixture::new(&[(
+            "a.pas",
+            "unit A;\n{$mode delphi}\ninterface\n\
+             type\n\
+             \x20 TPoint = record X: Integer; end;\n\
+             \x20 TGet = function: TPoint;\n\
+             \x20 TArray<T> = array of T;\n\
+             var\n\
+             \x20 Items: TArray<Integer>;\n\
+             \x20 Get: TGet;\n\
+             implementation\n\
+             begin\n\
+             \x20 var «Made»Made := TArray<Integer>.Create(1, 2);\n\
+             \x20 Get.«X»X := 1;\n\
+             end.\n",
+        )]);
+        let made = text(&fixture, "Made");
+        let field = text(&fixture, "X");
+        assert!(
+            made.contains("TArray") || made.contains("array of Integer"),
+            "{made}"
+        );
+        assert!(field.contains("X: Integer"), "X: {field}");
+    }
+
+    #[test]
+    fn generic_ancestor_can_name_the_class_being_declared() {
+        let fixture = Fixture::new(&[(
+            "a.pas",
+            "unit A;\n{$mode delphi}\ninterface\n\
+             type\n\
+             \x20 TSing<T> = class\n\
+             \x20   Value: T;\n\
+             \x20 end;\n\
+             \x20 TConf = class(TSing<«Inner»TConf>)\n\
+             \x20 end;\n\
+             var Conf: TConf;\n\
+             implementation\n\
+             begin\n\
+             \x20 Conf.«Value»Value := nil;\n\
+             end.\n",
+        )]);
+        let value = text(&fixture, "Value");
+        let inner = text(&fixture, "Inner");
+        assert!(value.contains("TConf"), "{value}");
+        assert!(inner.contains("TConf"), "{inner}");
+    }
+
+    #[test]
+    fn method_body_of_a_class_alias() {
+        let fixture = Fixture::new(&[(
+            "a.pas",
+            "unit A;\n{$mode objfpc}{$H+}\ninterface\n\
+             type\n\
+             \x20 THandler = class\n\
+             \x20   procedure Run;\n\
+             \x20 end;\n\
+             \x20 TReader = THandler;\n\
+             implementation\n\
+             procedure TReader.Run;\n\
+             begin\n\
+             \x20 «Self»Self;\n\
+             end;\n\
+             end.\n",
+        )]);
+        let text = text(&fixture, "Self");
+        assert!(
+            text.contains("THandler") || text.contains("TReader"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn shift_that_does_not_fit_integer_is_int64() {
+        let fixture = Fixture::new(&[(
+            "a.pas",
+            "program A;\n{$mode objfpc}\nconst\n  «A»A = 1 shl 40;\nbegin\nend.\n",
+        )]);
+        let text = text(&fixture, "A");
+        assert!(
+            text.contains("Int64") && !text.contains("Integer"),
+            "hover annotated the wrong type: {text}"
+        );
+        assert!(text.contains("1099511627776"), "{text}");
+    }
+
+    #[test]
+    fn hover_on_a_form_handler() {
+        let fixture = Fixture::new(&[
+            (
+                "Form.pas",
+                "\
+unit Form;
+interface
+type
+  TForm1 = class
+    procedure Button1Click(Sender: TObject);
+  end;
+implementation
+procedure TForm1.Button1Click(Sender: TObject);
+begin
+end;
+end.
+",
+            ),
+            (
+                "Form.lfm",
+                "object Form1: TForm1\n  object Button1: TButton\n    OnClick = «handler»Button1Click\n  end\nend\n",
+            ),
+        ]);
+        let text = text(&fixture, "handler");
+        assert!(
+            text.contains("Button1Click"),
+            "hover on the form handler was empty: {text}"
+        );
+    }
+
+    #[test]
+    fn hover_on_an_xfm_handler() {
+        let fixture = Fixture::new(&[
+            (
+                "Form.pas",
+                "\
+unit Form;
+interface
+type
+  TForm1 = class
+    procedure Button1Click(Sender: TObject);
+  end;
+implementation
+procedure TForm1.Button1Click(Sender: TObject);
+begin
+end;
+end.
+",
+            ),
+            (
+                "Form.xfm",
+                "object Form1: TForm1\n  object Button1: TButton\n    OnClick = «handler»Button1Click\n  end\nend\n",
+            ),
+        ]);
+        let text = text(&fixture, "handler");
+        assert!(
+            text.contains("Button1Click"),
+            "hover on the xfm handler was empty: {text}"
+        );
     }
 }

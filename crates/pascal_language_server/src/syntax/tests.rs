@@ -1839,6 +1839,42 @@ fn corpus() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+#[test]
+fn review_syntax_cases_parse_without_errors() {
+    let options = free_pascal();
+    for text in [
+        "program Test;\nbegin\n  v.Sort(\n    Key1 := 1,\n    Key2 := 2);\nend.\n",
+        "program Test;\nbegin\n  for\n    i := 0 to 10 do\n    WriteLn(i);\nend.\n",
+        "unit Test;\ninterface\ntype\n  TFoo =\n  class\n    procedure X;\n  end;\nimplementation\nprocedure TFoo.X;\nbegin\nend;\nend.\n",
+        "program Test;\nconst\n  Major = 1;\n  Version = Major * 100 + 5;\n{$IF Version = 105}\nbegin\nend.\n{$ELSE}\nthis is not pascal\n{$ENDIF}\n",
+        "program Test;\nbegin\n  case X of\n    1: ;\n    ^H: ;\n    ^M: ;\n    ^[: ;\n    ^Z: ;\n  end;\nend.\n",
+    ] {
+        let unit = parse(&options, text);
+        assert_eq!(errors(&unit, 0), Vec::<String>::new(), "{text}");
+    }
+
+    let mut macros = free_pascal();
+    macros
+        .switches
+        .insert(crate::syntax::ast::ModeSwitches::MACROS);
+    let unit = parse(&macros, "program Test;\n{$define Foo := 1}\nbegin\nend.\n");
+    assert_eq!(errors(&unit, 0), Vec::<String>::new());
+
+    let unit = parse(
+        &delphi(),
+        "unit Test;\n{$A8,B-,C+,D+,H+,I+,L+,M-,O+,P+,Q-,R+,T-,U-,V+,W-,X+,Y+}\ninterface\nimplementation\nend.\n",
+    );
+    assert_eq!(errors(&unit, 0), Vec::<String>::new());
+
+    let mut ranged = free_pascal();
+    ranged.letter_switches.push(('R', true));
+    let unit = parse(
+        &ranged,
+        "program Test;\n{$IFOPT R+}begin{$ELSE}this is not pascal{$ENDIF}\nend.\n",
+    );
+    assert_eq!(errors(&unit, 0), Vec::<String>::new());
+}
+
 fn without_part(text: &str, start: usize, length: usize) -> Arc<str> {
     let start = text.floor_char_boundary(start);
     let end = text.ceil_char_boundary(start.saturating_add(length));

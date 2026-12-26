@@ -51,6 +51,8 @@ pub struct CompilerArguments {
     pub mode_switches: Vec<(String, bool)>,
     /// `-Sh`: `string` is `AnsiString` where the mode does not say so.
     pub ansi_strings: Option<bool>,
+    /// `-Cr`, `-Sa`, `-g`, ... in the order given.
+    pub letter_switches: Vec<(char, bool)>,
     pub operating_system: Option<String>,
     pub processor: Option<String>,
     pub executable_directory: Option<String>,
@@ -113,6 +115,8 @@ impl CompilerArguments {
                 }
             }
             'S' => self.add_syntax_options(rest),
+            'C' => self.add_code_options(rest),
+            'g' => self.letter_switches.push(('D', rest != "-")),
             'T' if !rest.is_empty() => self.operating_system = Some(rest.to_ascii_lowercase()),
             'P' if !rest.is_empty() => self.processor = Some(rest.to_ascii_lowercase()),
             'o' if !rest.is_empty() => self.executable = Some(unquote(rest)),
@@ -129,8 +133,26 @@ impl CompilerArguments {
                 'd' => self.mode = Some(CompilerMode::Delphi),
                 'o' => self.mode = Some(CompilerMode::TurboPascal),
                 'h' => self.ansi_strings = Some(enabled),
+                'a' => self.letter_switches.push(('C', enabled)),
+                'm' => self.mode_switches.push(("macros".to_owned(), enabled)),
                 // `-Se<number>`, `-Sf<feature>` and `-SI<name>` take the rest as their argument.
                 'e' | 'f' | 'I' => return,
+                _ => {}
+            }
+        }
+    }
+
+    fn add_code_options(&mut self, options: &str) {
+        let mut characters = options.chars().peekable();
+        while let Some(letter) = characters.next() {
+            let enabled = characters.next_if_eq(&'-').is_none();
+            match letter {
+                'i' => self.letter_switches.push(('I', enabled)),
+                'r' => self.letter_switches.push(('R', enabled)),
+                'o' | 'O' => self.letter_switches.push(('Q', enabled)),
+                't' => self.letter_switches.push(('S', enabled)),
+                // Other `-C` options take an argument or do not affect `{$IFOPT}`.
+                'a' | 'c' | 'f' | 'F' | 'h' | 'p' | 'P' | 's' | 'T' => return,
                 _ => {}
             }
         }
@@ -145,6 +167,7 @@ impl CompilerArguments {
             mode,
             mode_switches,
             ansi_strings,
+            letter_switches,
             operating_system,
             processor,
             executable_directory,
@@ -157,6 +180,7 @@ impl CompilerArguments {
         self.namespaces.extend(namespaces);
         self.defines.extend(defines);
         self.mode_switches.extend(mode_switches);
+        self.letter_switches.extend(letter_switches);
         self.config_files.extend(config_files);
         self.mode = mode.or(self.mode);
         self.ansi_strings = ansi_strings.or(self.ansi_strings);
@@ -268,6 +292,11 @@ pub struct CompilerOptions {
     pub build_macros: Vec<BuildMacro>,
     pub mode: CompilerMode,
     pub ansi_strings: bool,
+    pub assertions: bool,
+    pub io_checks: bool,
+    pub range_checks: bool,
+    pub overflow_checks: bool,
+    pub stack_checks: bool,
     pub operating_system: String,
     pub processor: String,
     pub sub_target: String,
@@ -327,6 +356,12 @@ impl CompilerOptions {
             ansi_strings: syntax.map_or(version >= 9, |syntax| {
                 boolean_value(syntax, "UseAnsiStrings", version >= 9)
             }),
+            assertions: syntax
+                .is_some_and(|syntax| boolean_value(syntax, "IncludeAssertionCode", false)),
+            io_checks: boolean_value(node, "CodeGeneration/Checks/IOChecks", true),
+            range_checks: boolean_value(node, "CodeGeneration/Checks/RangeChecks", false),
+            overflow_checks: boolean_value(node, "CodeGeneration/Checks/OverflowChecks", false),
+            stack_checks: boolean_value(node, "CodeGeneration/Checks/StackChecks", false),
             operating_system: text("CodeGeneration/TargetOS").to_ascii_lowercase(),
             processor: text("CodeGeneration/TargetCPU").to_ascii_lowercase(),
             sub_target: text("CodeGeneration/Subtarget"),
@@ -365,6 +400,11 @@ impl CompilerOptions {
             build_macros: Vec::new(),
             mode: CompilerMode::ObjFpc,
             ansi_strings: true,
+            assertions: false,
+            io_checks: true,
+            range_checks: false,
+            overflow_checks: false,
+            stack_checks: false,
             operating_system: String::new(),
             processor: String::new(),
             sub_target: String::new(),
@@ -378,6 +418,18 @@ impl CompilerOptions {
             custom_config_file: None,
             widget_set: None,
         }
+    }
+
+    /// The letter switches the IDE passes to the compiler for this set of options.
+    pub fn apply_letter_switches(&self, arguments: &mut CompilerArguments) {
+        arguments.letter_switches.extend([
+            ('C', self.assertions),
+            ('I', self.io_checks),
+            ('R', self.range_checks),
+            ('Q', self.overflow_checks),
+            ('S', self.stack_checks),
+            ('D', self.debug.enabled),
+        ]);
     }
 }
 

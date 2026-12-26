@@ -9,10 +9,17 @@ mod project_selector;
 #[cfg(test)]
 mod tests;
 
-use std::{any::TypeId, path::Path};
+use std::{
+    any::TypeId,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use editor::{Addon, Editor, MultiBuffer};
-use gpui::{Action, App, Context, DispatchPhase, Entity, KeyContext, Window, actions};
+use editor::{Addon, Editor, EditorEvent, MultiBuffer};
+use gpui::{Action, App, Context, DispatchPhase, Entity, KeyContext, Subscription, Window, actions};
 use language::Buffer;
 use pascal::LANGUAGE_NAME;
 use snippet_provider::SnippetRegistry;
@@ -52,12 +59,30 @@ pub fn init(cx: &mut App) {
     cx.observe_new(register_editor).detach();
 }
 
-fn register_editor(editor: &mut Editor, _: Option<&mut Window>, _: &mut Context<Editor>) {
+fn register_editor(editor: &mut Editor, _: Option<&mut Window>, cx: &mut Context<Editor>) {
     if !editor.mode().is_full() {
         return;
     }
+    let active_is_pascal = Arc::new(AtomicBool::new(active_pascal_buffer(editor, cx).is_some()));
+    let subscription = cx.subscribe(&cx.entity(), {
+        let active_is_pascal = active_is_pascal.clone();
+        move |editor, _, event, cx| {
+            if matches!(
+                event,
+                EditorEvent::SelectionsChanged { .. }
+                    | EditorEvent::Reparsed(_)
+                    | EditorEvent::BuffersEdited { .. }
+                    | EditorEvent::BufferEdited
+            ) {
+                active_is_pascal
+                    .store(active_pascal_buffer(&editor, cx).is_some(), Ordering::Relaxed);
+            }
+        }
+    });
     editor.register_addon(PascalAddon {
         buffer: editor.buffer().clone(),
+        active_is_pascal,
+        _subscription: subscription,
     });
     // Actions which are not available must not hide the bindings and the actions of other languages.
     editor
@@ -121,14 +146,18 @@ fn active_pascal_buffer(editor: &Editor, cx: &App) -> Option<Entity<Buffer>> {
 /// are Pascal depends on the settings, and includes often have extensions of their own.
 struct PascalAddon {
     buffer: Entity<MultiBuffer>,
+    active_is_pascal: Arc<AtomicBool>,
+    _subscription: Subscription,
 }
 
 impl Addon for PascalAddon {
     fn extend_key_context(&self, key_context: &mut KeyContext, cx: &App) {
-        // The editor cannot be asked for the document at the cursor here. That the context is there
-        // for another language does no harm, because the actions are not.
-        let buffer = self.buffer.read(cx).all_buffers_iter().next();
-        if buffer.is_some_and(|buffer| is_pascal(&buffer, cx)) {
+        let is_pascal_here = if let Some(buffer) = self.buffer.read(cx).as_singleton() {
+            is_pascal(&buffer, cx)
+        } else {
+            self.active_is_pascal.load(Ordering::Relaxed)
+        };
+        if is_pascal_here {
             key_context.add("pascal");
         }
     }

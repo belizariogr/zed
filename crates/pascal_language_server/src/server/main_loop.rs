@@ -1250,11 +1250,12 @@ impl Server {
             let host = host.clone();
             let events = self.events.clone();
             let key = key.clone();
+            let path = path_of_uri(&document.uri).unwrap_or_else(|| key.clone());
             let version = document.version;
             self.pool.spawn(Priority::Background, move || {
                 let result = catch_panic(|| {
                     let workspace = host.read();
-                    with_request(&token, || diagnostics::diagnostics(&workspace, &key))
+                    with_request(&token, || diagnostics::diagnostics(&workspace, &path))
                 });
                 let result = result.unwrap_or_else(|message| {
                     log::error!("the diagnostics of {} failed: {message}", key.display());
@@ -1328,7 +1329,11 @@ impl Server {
             return;
         }
         self.is_warming_up = true;
-        let paths: Vec<PathBuf> = self.documents.keys().cloned().collect();
+        let paths: Vec<PathBuf> = self
+            .documents
+            .values()
+            .filter_map(|document| path_of_uri(&document.uri))
+            .collect();
         let events = self.events.clone();
         self.pool.spawn(Priority::Background, move || {
             let start = Instant::now();

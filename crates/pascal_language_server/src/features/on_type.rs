@@ -576,6 +576,11 @@ impl BlockCompletion<'_> {
                     if nested.pop().is_some() {
                         continue;
                     }
+                    let closes_unit = keyword == Keyword::End
+                        && self.kind(TokenIndex(index.0 + 1)) == Some(TokenKind::Dot);
+                    if closes_unit && matches!(block, Block::Routine | Block::Statements) {
+                        return missing(index);
+                    }
                     return match (block, keyword) {
                         (Block::Repeat, Keyword::Until) => None,
                         (Block::Repeat, _) | (_, Keyword::Until) => missing(index),

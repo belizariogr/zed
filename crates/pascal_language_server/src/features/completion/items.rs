@@ -109,7 +109,9 @@ impl Completer<'_, '_> {
                 };
                 let (new_text, format) = if let Some(insertion) = &candidate.insertion {
                     (insertion.clone(), InsertTextFormat::PLAIN_TEXT)
-                } else if builtin.is_routine() && self.should_add_call_parens(true) {
+                } else if builtin.is_routine()
+                    && self.should_add_call_parens(builtin_has_parameters(builtin))
+                {
                     (format!("{label}($0)"), InsertTextFormat::SNIPPET)
                 } else {
                     (label.clone(), InsertTextFormat::PLAIN_TEXT)
@@ -417,6 +419,19 @@ impl Completer<'_, '_> {
         self.context
             .previous
             .is_none_or(|previous| self.context.kind_of(previous) != TokenKind::At)
+    }
+}
+
+fn builtin_has_parameters(builtin: &crate::semantics::Builtin) -> bool {
+    match &builtin.kind {
+        crate::semantics::BuiltinKind::Routine { signatures, .. } => {
+            signatures.iter().any(|signature| {
+                signature
+                    .split_once('(')
+                    .is_some_and(|(_, rest)| !rest.starts_with(')'))
+            })
+        }
+        _ => false,
     }
 }
 

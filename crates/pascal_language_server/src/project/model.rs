@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use super::{
-    context::{CompilationContext, Installation, WorkspaceFiles},
+    context::{CompilationContext, ContextSettings, Installation, WorkspaceFiles},
     delphi::{PROJECT_GROUP_EXTENSIONS, read_project_group},
     evaluation::{Variant, push_unique},
     files::{
@@ -77,6 +77,14 @@ fn is_project_file(name: &str) -> bool {
 
 fn is_project_group(name: &str) -> bool {
     has_extension(name, PROJECT_GROUP_EXTENSIONS)
+}
+
+fn search_path_contains(settings: &ContextSettings, path: &Path) -> bool {
+    settings
+        .unit_directories
+        .iter()
+        .chain(&settings.include_directories)
+        .any(|directory| path_key(directory) == path_key(path) || starts_with(path, directory))
 }
 
 fn has_extension(name: &str, extensions: &[&str]) -> bool {
@@ -466,6 +474,28 @@ impl ProjectModel {
         }
     }
 
+    /// After a preferred project file is deleted, the sibling `.lpr` or `.dpr` becomes the project.
+    fn restore_sibling_projects(&mut self, directory: &Path) {
+        let listing = self.installation.directories.listing(directory);
+        let mut files: Vec<PathBuf> = listing
+            .entries()
+            .filter(|entry| !entry.is_directory && is_project_file(&entry.name))
+            .map(|entry| directory.join(&*entry.name))
+            .filter(|file| self.contains(file))
+            .collect();
+        retain_preferred_projects(&mut files);
+        let mut added = false;
+        for file in files {
+            if !self.slots.iter().any(|slot| slot.file == file) {
+                self.slots.push(self.load_slot(&file));
+                added = true;
+            }
+        }
+        if added {
+            self.slots.sort_by(|left, right| left.file.cmp(&right.file));
+        }
+    }
+
     fn load_slot(&self, file: &Path) -> ProjectSlot {
         let choice = self.choices.get(file).cloned().unwrap_or_default();
         let project = self
@@ -623,6 +653,7 @@ impl ProjectModel {
                 match change {
                     FileChange::Deleted => {
                         self.slots.retain(|slot| slot.file != path);
+                        self.restore_sibling_projects(&parent_directory(&path));
                         result.contexts_changed = true;
                     }
                     _ if !self.slots.iter().any(|slot| slot.file == path) => {
@@ -648,7 +679,10 @@ impl ProjectModel {
             for slot in &self.slots {
                 let is_affected = match &slot.project {
                     Ok(project) => {
-                        project.source_files.contains(&path)
+                        project
+                            .source_files
+                            .iter()
+                            .any(|file| path_key(file) == path_key(&path))
                             || (*change != FileChange::Changed
                                 && project
                                     .units
@@ -656,6 +690,10 @@ impl ProjectModel {
                                     .any(|unit| path_key(&unit.file) == path_key(&path)))
                             || (extension == "lpk"
                                 && !project.context.settings.missing_packages.is_empty())
+                            || (extension == "optset"
+                                && parent_directory(&slot.file) == parent_directory(&path))
+                            || (*change != FileChange::Changed
+                                && search_path_contains(&project.context.settings, &path))
                     }
                     Err(_) => slot.file == path,
                 };

@@ -252,9 +252,11 @@ impl<'w> Semantics<'w> {
         if scope.in_implementation {
             let implementation = self.implementation(scope.unit);
             visit_own(implementation.names.get(name), visitor)?;
+            visit_own(interface.names.names.get(name), visitor)?;
             self.visit_used(scope, true, &implementation.uses, name, filter, visitor)?;
+        } else {
+            visit_own(interface.names.names.get(name), visitor)?;
         }
-        visit_own(interface.names.names.get(name), visitor)?;
         self.visit_used(scope, false, &interface.uses, name, filter, visitor)?;
 
         if let Some(path) = self.implicit_unit_path(scope, &[name]) {
@@ -323,7 +325,7 @@ impl<'w> Semantics<'w> {
         visitor: &mut Visitor,
     ) -> Flow {
         if let Some(path) = self.used_unit_path(uses, &[name]) {
-            visitor(Found::Unit(path))?;
+            visitor(Found::Unit(self.or_implicit(scope, path)))?;
         }
         let key = (scope.unit, in_implementation, name);
         let cached = self.used_groups.borrow().get(&key).cloned();
@@ -349,10 +351,20 @@ impl<'w> Semantics<'w> {
         if scope.in_implementation
             && let Some(path) = self.used_unit_path(&self.implementation(scope.unit).uses, parts)
         {
-            return Some(path);
+            return Some(self.or_implicit(scope, path));
         }
         self.used_unit_path(&self.interface(scope.unit).uses, parts)
+            .map(|path| self.or_implicit(scope, path))
             .or_else(|| self.implicit_unit_path(scope, parts))
+    }
+
+    fn or_implicit(&self, scope: &Scope, path: UnitPath) -> UnitPath {
+        if path.unit.is_some() {
+            return path;
+        }
+        self.implicit_unit_path(scope, &path.parts)
+            .filter(|found| found.unit.is_some())
+            .unwrap_or(path)
     }
 
     fn used_unit_path(&self, uses: &[Used], parts: &[Name]) -> Option<UnitPath> {

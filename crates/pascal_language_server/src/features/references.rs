@@ -10,8 +10,14 @@ use lsp_types::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{FeatureError, FeatureResult, cursor::Cursor, uri_of_path};
+use super::{
+    FeatureError, FeatureResult,
+    cursor::Cursor,
+    forms::{self, FormCursor},
+    uri_of_path,
+};
 use crate::{
+    project::{context::ContextKey, files::starts_with},
     semantics::{Access, DeclarationRef, Definition, Part, Semantics},
     syntax::{
         Name,
@@ -29,6 +35,9 @@ const MAX_REFERENCES: usize = 2_000;
 #[derive(Clone, Debug)]
 struct Target {
     definitions: Vec<Definition>,
+    /// File and name-token range of each declaration, so the same declaration in another
+    /// compilation context still counts as this symbol.
+    sites: Vec<(PathBuf, u32, u32)>,
     name: Name,
     /// When `Some`, references can only appear inside this single unit.
     confined_unit: Option<UnitKey>,
@@ -37,19 +46,55 @@ struct Target {
 }
 
 impl Target {
-    fn matches(&self, definition: Definition) -> bool {
-        self.definitions.contains(&definition)
+    fn matches(&self, semantics: &Semantics<'_>, definition: Definition) -> bool {
+        if self.definitions.contains(&definition) {
+            return true;
+        }
+        let Some(declaration) = definition.declaration() else {
+            return false;
+        };
+        declaration_site(semantics, declaration).is_some_and(|site| self.sites.contains(&site))
     }
+}
+
+fn declaration_site(
+    semantics: &Semantics<'_>,
+    declaration: DeclarationRef,
+) -> Option<(PathBuf, u32, u32)> {
+    let found = semantics.declaration(declaration)?;
+    let token = semantics.tree_of(declaration).token(found.name_token)?;
+    Some((
+        semantics
+            .workspace()
+            .unit_path(declaration.unit)
+            .to_path_buf(),
+        token.start,
+        token.end,
+    ))
+}
+
+fn declaration_sites(
+    semantics: &Semantics<'_>,
+    definitions: &[Definition],
+) -> Vec<(PathBuf, u32, u32)> {
+    let mut sites = Vec::new();
+    for definition in definitions {
+        if let Some(declaration) = definition.declaration()
+            && let Some(site) = declaration_site(semantics, declaration)
+            && !sites.contains(&site)
+        {
+            sites.push(site);
+        }
+    }
+    sites
 }
 
 pub fn references(
     workspace: &Workspace,
     parameters: &ReferenceParams,
 ) -> FeatureResult<Vec<Location>> {
-    let Some(cursor) = Cursor::new(workspace, &parameters.text_document_position)? else {
-        return Ok(Vec::new());
-    };
-    let Some(target) = target_at(&cursor, true)? else {
+    let Some(target) = target_at_position(workspace, &parameters.text_document_position, true)?
+    else {
         return Ok(Vec::new());
     };
     let include_declaration = parameters.context.include_declaration;
@@ -77,6 +122,9 @@ pub fn document_highlights(
     workspace: &Workspace,
     position: &TextDocumentPositionParams,
 ) -> FeatureResult<Vec<DocumentHighlight>> {
+    if let Some(form) = FormCursor::new(workspace, position)? {
+        return form_highlights(workspace, &form);
+    }
     let Some(cursor) = Cursor::new(workspace, position)? else {
         return Ok(Vec::new());
     };
@@ -97,7 +145,7 @@ pub fn document_highlights(
         }
         let resolution = semantics.resolution(view.unit, part)?;
         for &(token_index, reference) in &resolution.references {
-            if !target.matches(reference.definition) {
+            if !target.matches(semantics, reference.definition) {
                 continue;
             }
             let Some(token) = view.parsed.token(token_index) else {
@@ -132,6 +180,28 @@ pub fn prepare_rename(
     workspace: &Workspace,
     position: &TextDocumentPositionParams,
 ) -> FeatureResult<Option<PrepareRenameResponse>> {
+    if let Some(form) = FormCursor::new(workspace, position)? {
+        let Some(reference) = form.reference()? else {
+            return Ok(None);
+        };
+        let Some(declaration) = reference.definition.declaration() else {
+            return Ok(None);
+        };
+        let semantics = Semantics::new(workspace);
+        if !is_renameable(&semantics, declaration) {
+            return Ok(None);
+        }
+        let placeholder = semantics.spelled_name(declaration);
+        if placeholder.is_empty() {
+            return Ok(None);
+        }
+        return Ok(Some(PrepareRenameResponse::RangeWithPlaceholder {
+            range: form
+                .source()
+                .range(reference.range.start, reference.range.end),
+            placeholder,
+        }));
+    }
     let Some(cursor) = Cursor::new(workspace, position)? else {
         return Ok(None);
     };
@@ -165,23 +235,7 @@ pub fn rename(
             "'{new_name}' is not a valid Pascal identifier"
         )));
     }
-    let Some(cursor) = Cursor::new(workspace, &parameters.text_document_position)? else {
-        return Ok(None);
-    };
-    let Some(named) = cursor.named()? else {
-        return Ok(None);
-    };
-    let Definition::Declaration(declaration) = named.definition else {
-        return Err(FeatureError::Failed(
-            "This symbol cannot be renamed".to_owned(),
-        ));
-    };
-    if !is_renameable(&cursor.semantics, declaration) {
-        return Err(FeatureError::Failed(
-            "This symbol cannot be renamed".to_owned(),
-        ));
-    }
-    let Some(target) = target_at(&cursor, true)? else {
+    let Some(target) = rename_target(workspace, &parameters.text_document_position)? else {
         return Ok(None);
     };
     let hits = collect_hits(workspace, &target, true)?;
@@ -247,87 +301,122 @@ struct CacheKey {
 const REFERENCE_CACHE_CAPACITY: usize = 8;
 static REFERENCE_CACHE: Mutex<Vec<(CacheKey, Vec<Hit>)>> = Mutex::new(Vec::new());
 
+fn target_at_position(
+    workspace: &Workspace,
+    position: &TextDocumentPositionParams,
+    include_hierarchy: bool,
+) -> FeatureResult<Option<Target>> {
+    if let Some(form) = FormCursor::new(workspace, position)? {
+        let Some(reference) = form.reference()? else {
+            return Ok(None);
+        };
+        let Some(declaration) = reference.definition.declaration() else {
+            return Ok(None);
+        };
+        return target_for_declaration(
+            &Semantics::new(workspace),
+            declaration,
+            include_hierarchy,
+            None,
+        );
+    }
+    let Some(cursor) = Cursor::new(workspace, position)? else {
+        return Ok(None);
+    };
+    target_at(&cursor, include_hierarchy)
+}
+
+fn rename_target(
+    workspace: &Workspace,
+    position: &TextDocumentPositionParams,
+) -> FeatureResult<Option<Target>> {
+    let declaration = if let Some(form) = FormCursor::new(workspace, position)? {
+        let Some(reference) = form.reference()? else {
+            return Ok(None);
+        };
+        let Some(declaration) = reference.definition.declaration() else {
+            return Err(FeatureError::Failed(
+                "This symbol cannot be renamed".to_owned(),
+            ));
+        };
+        declaration
+    } else {
+        let Some(cursor) = Cursor::new(workspace, position)? else {
+            return Ok(None);
+        };
+        let Some(named) = cursor.named()? else {
+            return Ok(None);
+        };
+        let Definition::Declaration(declaration) = named.definition else {
+            return Err(FeatureError::Failed(
+                "This symbol cannot be renamed".to_owned(),
+            ));
+        };
+        declaration
+    };
+    let semantics = Semantics::new(workspace);
+    if !is_renameable(&semantics, declaration) {
+        return Err(FeatureError::Failed(
+            "This symbol cannot be renamed".to_owned(),
+        ));
+    }
+    target_for_declaration(&semantics, declaration, true, None)
+}
+
+fn form_highlights(
+    workspace: &Workspace,
+    form: &FormCursor<'_>,
+) -> FeatureResult<Vec<DocumentHighlight>> {
+    let Some(reference) = form.reference()? else {
+        return Ok(Vec::new());
+    };
+    let Some(declaration) = reference.definition.declaration() else {
+        return Ok(Vec::new());
+    };
+    let semantics = Semantics::new(workspace);
+    let Some(target) = target_for_declaration(&semantics, declaration, false, None)? else {
+        return Ok(Vec::new());
+    };
+    let mut highlights = Vec::new();
+    for reference in forms::form_references(
+        &semantics,
+        form.unit(),
+        form.source().text.as_ref(),
+        &|name| Name::new(name) == target.name,
+    ) {
+        if !target.matches(&semantics, reference.definition) {
+            continue;
+        }
+        highlights.push(DocumentHighlight {
+            range: form
+                .source()
+                .range(reference.range.start, reference.range.end),
+            kind: Some(DocumentHighlightKind::READ),
+        });
+    }
+    highlights.sort_by_key(|highlight| (highlight.range.start, highlight.range.end));
+    highlights.dedup_by_key(|highlight| highlight.range);
+    Ok(highlights)
+}
+
 fn target_at(cursor: &Cursor<'_>, include_hierarchy: bool) -> FeatureResult<Option<Target>> {
     let Some(named) = cursor.named()? else {
         return Ok(None);
     };
     let semantics = &cursor.semantics;
     match named.definition {
-        Definition::Declaration(declaration) => {
-            let main = semantics.main_declaration(declaration);
-            let Some(found) = semantics.declaration(main) else {
-                return Ok(None);
-            };
-            let mut definitions = Vec::new();
-            let mut push = |reference: DeclarationRef| {
-                let def = Definition::Declaration(reference);
-                if !definitions.contains(&def) {
-                    definitions.push(def);
-                }
-            };
-            push(main);
-            if main != declaration {
-                push(declaration);
-            }
-            if let Some(counterpart) = semantics.counterpart(main) {
-                push(counterpart);
-            }
-            if let Some(parameter) = semantics.counterpart_parameter(main) {
-                push(parameter);
-            }
-            if include_hierarchy
-                && matches!(found.kind, DeclarationKind::Procedure(_))
-                && semantics.owner_of_routine(main).is_some()
-            {
-                let mut root = main;
-                for _ in 0..32 {
-                    match semantics.inherited_method(root) {
-                        Some(parent) => {
-                            push(parent);
-                            if let Some(body) = semantics.counterpart(parent) {
-                                push(body);
-                            }
-                            root = parent;
-                        }
-                        None => break,
-                    }
-                }
-                for implemented in semantics.implemented_methods(main) {
-                    push(implemented);
-                }
-                for overridden in semantics.overriding_methods(root, SearchScope::Workspace)? {
-                    push(overridden);
-                    if let Some(body) = semantics.counterpart(overridden) {
-                        push(body);
-                    }
-                }
-            }
-
-            let is_confined = definitions.iter().all(|definition| {
-                definition
-                    .declaration()
-                    .is_some_and(|decl| semantics.is_confined_to_unit(decl))
-            });
-            let confined_unit = is_confined.then_some(main.unit);
-            let confined_part =
-                if confined_unit == Some(cursor.unit()) && is_routine_local(semantics, main) {
-                    semantics.part_at(cursor.unit(), found.name_token)
-                } else {
-                    None
-                };
-
-            Ok(Some(Target {
-                definitions,
-                name: found.name,
-                confined_unit,
-                confined_part,
-            }))
-        }
+        Definition::Declaration(declaration) => target_for_declaration(
+            semantics,
+            declaration,
+            include_hierarchy,
+            Some(cursor.unit()),
+        ),
         Definition::Unit(unit) => {
             let full_name = cursor.workspace.unit_name(unit);
             let short = full_name.rsplit('.').next().unwrap_or(&full_name);
             Ok(Some(Target {
                 definitions: vec![Definition::Unit(unit)],
+                sites: Vec::new(),
                 name: Name::new(short),
                 confined_unit: None,
                 confined_part: None,
@@ -335,12 +424,14 @@ fn target_at(cursor: &Cursor<'_>, include_hierarchy: bool) -> FeatureResult<Opti
         }
         Definition::Builtin(builtin) => Ok(Some(Target {
             definitions: vec![Definition::Builtin(builtin)],
+            sites: Vec::new(),
             name: Name::new(builtin.name),
             confined_unit: Some(cursor.unit()),
             confined_part: None,
         })),
         Definition::Result(routine) => Ok(Some(Target {
             definitions: vec![Definition::Result(routine)],
+            sites: Vec::new(),
             name: crate::syntax::names::RESULT,
             confined_unit: Some(routine.unit),
             confined_part: semantics
@@ -349,11 +440,94 @@ fn target_at(cursor: &Cursor<'_>, include_hierarchy: bool) -> FeatureResult<Opti
         })),
         Definition::SelfInstance(ty) => Ok(Some(Target {
             definitions: vec![Definition::SelfInstance(ty)],
+            sites: Vec::new(),
             name: crate::syntax::names::SELF,
             confined_unit: Some(cursor.unit()),
             confined_part: None,
         })),
     }
+}
+
+fn target_for_declaration(
+    semantics: &Semantics<'_>,
+    declaration: DeclarationRef,
+    include_hierarchy: bool,
+    cursor_unit: Option<UnitKey>,
+) -> FeatureResult<Option<Target>> {
+    let main = semantics.main_declaration(declaration);
+    let Some(found) = semantics.declaration(main) else {
+        return Ok(None);
+    };
+    let mut definitions = Vec::new();
+    let mut push = |reference: DeclarationRef| {
+        let def = Definition::Declaration(reference);
+        if !definitions.contains(&def) {
+            definitions.push(def);
+        }
+    };
+    push(main);
+    if main != declaration {
+        push(declaration);
+    }
+    if let Some(counterpart) = semantics.counterpart(main) {
+        push(counterpart);
+    }
+    if let Some(parameter) = semantics.counterpart_parameter(main) {
+        push(parameter);
+    }
+    if include_hierarchy
+        && matches!(found.kind, DeclarationKind::Procedure(_))
+        && semantics.owner_of_routine(main).is_some()
+    {
+        let mut root = main;
+        for _ in 0..32 {
+            match semantics.inherited_method(root) {
+                Some(parent) => {
+                    push(parent);
+                    if let Some(body) = semantics.counterpart(parent) {
+                        push(body);
+                    }
+                    root = parent;
+                }
+                None => break,
+            }
+        }
+        for implemented in semantics.implemented_methods(main) {
+            push(implemented);
+        }
+        for overridden in semantics.overriding_methods(root, SearchScope::Workspace)? {
+            push(overridden);
+            if let Some(body) = semantics.counterpart(overridden) {
+                push(body);
+            }
+        }
+    }
+    if include_hierarchy && matches!(found.kind, DeclarationKind::Property(_)) {
+        for related in semantics.related_properties(main, SearchScope::Workspace)? {
+            push(related);
+        }
+    }
+
+    let is_confined = definitions.iter().all(|definition| {
+        definition
+            .declaration()
+            .is_some_and(|decl| semantics.is_confined_to_unit(decl))
+    });
+    let confined_unit = is_confined.then_some(main.unit);
+    let confined_part = if confined_unit == cursor_unit && is_routine_local(semantics, main) {
+        semantics.part_at(main.unit, found.name_token)
+    } else {
+        None
+    };
+
+    let sites = declaration_sites(semantics, &definitions);
+    Ok(Some(Target {
+        definitions,
+        sites,
+        name: found.name,
+        confined_unit,
+        confined_part,
+    }))
 }
 
 fn is_routine_local(semantics: &Semantics<'_>, declaration: DeclarationRef) -> bool {
@@ -450,7 +624,7 @@ fn collect_hits(
                 }
                 let resolution = semantics.resolution(unit, part)?;
                 for &(token_index, reference) in &resolution.references {
-                    if !target.matches(reference.definition) {
+                    if !target.matches(&semantics, reference.definition) {
                         continue;
                     }
                     if !include_declaration
@@ -500,6 +674,7 @@ fn collect_hits(
             break;
         }
     }
+    add_form_hits(workspace, target, &mut all_hits)?;
     if let Ok(mut cache) = REFERENCE_CACHE.lock() {
         cache.retain(|(key, _)| {
             key.workspace_id != cache_key.workspace_id || key.revision == cache_key.revision
@@ -600,7 +775,59 @@ fn is_renameable(semantics: &Semantics<'_>, declaration: DeclarationRef) -> bool
     {
         return false;
     }
-    true
+    !is_library_declaration(semantics, declaration)
+}
+
+fn is_library_declaration(semantics: &Semantics<'_>, declaration: DeclarationRef) -> bool {
+    let workspace = semantics.workspace();
+    match &workspace.context(declaration.unit).key {
+        ContextKey::FreePascal { .. } | ContextKey::DelphiLibrary { .. } => true,
+        ContextKey::Package { file, .. } => !workspace
+            .model()
+            .roots
+            .iter()
+            .any(|root| starts_with(file, root)),
+        _ => false,
+    }
+}
+
+fn add_form_hits(workspace: &Workspace, target: &Target, hits: &mut Vec<Hit>) -> FeatureResult<()> {
+    let semantics = Semantics::new(workspace);
+    let mut seen = FxHashSet::default();
+    let mut paths: Vec<PathBuf> = target
+        .definitions
+        .iter()
+        .filter_map(|definition| definition.declaration())
+        .map(|declaration| workspace.unit_path(declaration.unit).to_path_buf())
+        .collect();
+    paths.extend(hits.iter().map(|hit| hit.path.clone()));
+    for path in paths {
+        workspace.check_cancelled()?;
+        for extension in ["lfm", "dfm", "fmx", "xfm"] {
+            let form = path.with_extension(extension);
+            if !seen.insert(form.clone()) {
+                continue;
+            }
+            let Some(source) = forms::read_form(workspace, &form) else {
+                continue;
+            };
+            let Some((unit, _)) = workspace.unit_for_file(&path).first().copied() else {
+                continue;
+            };
+            for reference in forms::form_references(&semantics, unit, &source.text, &|name| {
+                Name::new(name) == target.name
+            }) {
+                if !target.matches(&semantics, reference.definition) {
+                    continue;
+                }
+                hits.push(Hit {
+                    path: form.clone(),
+                    range: source.range(reference.range.start, reference.range.end),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 fn is_valid_identifier(name: &str) -> bool {
@@ -615,6 +842,8 @@ fn is_valid_identifier(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use lsp_types::{ReferenceContext, WorkDoneProgressParams};
+
+    use lsp_types::TextDocumentIdentifier;
 
     use super::*;
     use crate::features::test_support::{Fixture, no_progress};
@@ -702,5 +931,255 @@ end.
         assert_eq!(doc_edits.len(), 2, "expected edits in both units");
         let total_edits: usize = doc_edits.iter().map(|doc| doc.edits.len()).sum();
         assert_eq!(total_edits, 3);
+    }
+
+    fn renamed_files(fixture: &Fixture, marker: &str, new_name: &str) -> Vec<(String, String)> {
+        let edit = rename(
+            fixture.workspace(),
+            &RenameParams {
+                text_document_position: fixture.position(marker),
+                new_name: new_name.to_owned(),
+                work_done_progress_params: no_progress(),
+            },
+        )
+        .unwrap()
+        .expect("expected rename edit");
+        let Some(DocumentChanges::Edits(documents)) = edit.document_changes else {
+            panic!("expected DocumentChanges::Edits");
+        };
+        documents
+            .into_iter()
+            .map(|document| {
+                let path = document.text_document.uri.to_file_path().unwrap();
+                let source = fixture.workspace().source(&path).unwrap();
+                let mut text = source.text.to_string();
+                let mut edits: Vec<_> = document
+                    .edits
+                    .into_iter()
+                    .map(|edit| match edit {
+                        Edit::Plain(edit) => edit,
+                        _ => panic!("unexpected edit"),
+                    })
+                    .collect();
+                edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
+                for edit in edits.into_iter().rev() {
+                    text.replace_range(
+                        source.offset(edit.range.start)..source.offset(edit.range.end),
+                        &edit.new_text,
+                    );
+                }
+                (
+                    path.file_name().unwrap().to_string_lossy().into_owned(),
+                    text,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rename_reaches_the_same_unit_in_another_program() {
+        let fixture = Fixture::new(&[
+            (
+                "one/One.lpr",
+                "program One;\nuses Shared in '../shared/Shared.pas';\nbegin\n  Use(TItem«cursor».Create);\nend.\n",
+            ),
+            (
+                "two/Two.lpr",
+                "program Two;\nuses Shared in '../shared/Shared.pas';\nbegin\n  Use(TItem.Create);\nend.\n",
+            ),
+            (
+                "shared/Shared.pas",
+                "unit Shared;\ninterface\ntype TItem = class end;\nprocedure Use(X: TItem);\nimplementation\nprocedure Use(X: TItem);\nbegin\nend;\nend.\n",
+            ),
+        ]);
+        let files = renamed_files(&fixture, "cursor", "TRenamedItem");
+        let two = files
+            .iter()
+            .find(|(name, _)| name == "Two.lpr")
+            .map(|(_, text)| text.as_str())
+            .unwrap_or("");
+        assert!(
+            two.contains("TRenamedItem.Create"),
+            "the other program still uses the old name: {files:?}"
+        );
+        let shared = files
+            .iter()
+            .find(|(name, _)| name == "Shared.pas")
+            .map(|(_, text)| text.as_str())
+            .unwrap_or("");
+        assert!(
+            shared.contains("TRenamedItem") && !shared.contains("TItem"),
+            "the shared unit was not fully renamed: {files:?}"
+        );
+    }
+
+    #[test]
+    fn rename_of_a_redeclared_property_updates_the_original() {
+        let fixture = Fixture::new(&[(
+            "Demo.pas",
+            "\
+unit Demo;
+interface
+type
+  TBase = class
+  private
+    function GetItems: Integer;
+  public
+    property Items: Integer read GetItems;
+  end;
+  TChild = class(TBase)
+  public
+    property Items;
+  end;
+procedure Run(C: TChild; B: TBase);
+implementation
+function TBase.GetItems: Integer;
+begin
+  Result := 1;
+end;
+procedure Run(C: TChild; B: TBase);
+begin
+  WriteLn(C.«cursor»Items, B.Items);
+end;
+end.
+",
+        )]);
+        let files = renamed_files(&fixture, "cursor", "RenamedItems");
+        let text = &files[0].1;
+        assert!(
+            !text.contains(" Items")
+                && !text.contains(".Items")
+                && !text.contains("property Items"),
+            "the original property or a use was left behind:\n{text}"
+        );
+        assert!(
+            text.contains("property RenamedItems: Integer read GetItems;"),
+            "{text}"
+        );
+        assert!(text.contains("property RenamedItems;"), "{text}");
+        assert!(text.contains("C.RenamedItems, B.RenamedItems"), "{text}");
+    }
+
+    #[test]
+    fn rename_of_a_published_handler_updates_the_form() {
+        let fixture = Fixture::new(&[
+            (
+                "Form.pas",
+                "\
+unit Form;
+interface
+type
+  TForm1 = class
+    procedure Button1Click«cursor»(Sender: TObject);
+  end;
+implementation
+procedure TForm1.Button1Click(Sender: TObject);
+begin
+end;
+end.
+",
+            ),
+            (
+                "Form.lfm",
+                "object Form1: TForm1\n  object Button1: TButton\n    OnClick = Button1Click\n  end\nend\n",
+            ),
+        ]);
+        let files = renamed_files(&fixture, "cursor", "RenamedClick");
+        let form = files
+            .iter()
+            .find(|(name, _)| name == "Form.lfm")
+            .map(|(_, text)| text.as_str())
+            .unwrap_or("");
+        assert!(
+            form.contains("OnClick = RenamedClick"),
+            "the form still names the old handler: {files:?}"
+        );
+    }
+
+    #[test]
+    fn rename_from_the_form_updates_the_handler() {
+        let fixture = Fixture::new(&[
+            (
+                "Form.pas",
+                "\
+unit Form;
+interface
+type
+  TForm1 = class
+    procedure Button1Click(Sender: TObject);
+  end;
+implementation
+procedure TForm1.Button1Click(Sender: TObject);
+begin
+end;
+end.
+",
+            ),
+            (
+                "Form.lfm",
+                "object Form1: TForm1\n  object Button1: TButton\n    OnClick = «cursor»Button1Click\n  end\nend\n",
+            ),
+        ]);
+        let files = renamed_files(&fixture, "cursor", "RenamedClick");
+        let unit = files
+            .iter()
+            .find(|(name, _)| name == "Form.pas")
+            .map(|(_, text)| text.as_str())
+            .unwrap_or("");
+        let form = files
+            .iter()
+            .find(|(name, _)| name == "Form.lfm")
+            .map(|(_, text)| text.as_str())
+            .unwrap_or("");
+        assert!(
+            unit.contains("RenamedClick") && !unit.contains("Button1Click"),
+            "the unit still names the old handler: {files:?}"
+        );
+        assert!(
+            form.contains("OnClick = RenamedClick"),
+            "the form still names the old handler: {files:?}"
+        );
+    }
+
+    #[test]
+    fn cannot_rename_integer_from_the_runtime_library() {
+        let compiler = std::path::Path::new("/data/fpcupdeluxe/fpc/bin/x86_64-linux/fpc");
+        let sources = std::path::Path::new("/data/fpcupdeluxe/fpcsrc");
+        if !compiler.is_file() || !sources.is_dir() {
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hello.pas");
+        let text = "program Hello;\nvar Count: Integer;\nbegin\n  Count := 1;\nend.\n";
+        std::fs::write(&path, text).unwrap();
+        let mut settings = crate::project::settings::ServerSettings::default();
+        settings.fpc_compiler = Some(compiler.display().to_string());
+        settings.fpc_source_directory = Some(sources.display().to_string());
+        let model = crate::project::model::ProjectModel::load(
+            settings,
+            vec![directory.path().to_path_buf()],
+            crate::project::settings::SystemEnvironment::current(),
+        );
+        let workspace = crate::workspace::Workspace::new(model);
+        let offset = text.find("Integer").unwrap();
+        let source = workspace.source(&path).unwrap();
+        let position = TextDocumentPositionParams::new(
+            TextDocumentIdentifier::new(uri_of_path(&path).unwrap()),
+            source.position(offset),
+        );
+        assert!(
+            prepare_rename(&workspace, &position).unwrap().is_none(),
+            "Integer from the runtime library must not be renameable"
+        );
+        let count = text.find("Count").unwrap();
+        let count_position = TextDocumentPositionParams::new(
+            TextDocumentIdentifier::new(uri_of_path(&path).unwrap()),
+            source.position(count),
+        );
+        assert!(
+            prepare_rename(&workspace, &count_position)
+                .unwrap()
+                .is_some()
+        );
     }
 }

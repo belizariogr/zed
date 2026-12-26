@@ -1,4 +1,4 @@
-//! The text form of `.lfm`, `.dfm` and `.fmx` files, which name published fields, methods,
+//! The text form of `.lfm`, `.dfm`, `.fmx` and `.xfm` files, which name published fields, methods,
 //! properties, classes and enumeration values.
 
 use std::{cell::OnceCell, ops::Range, path::Path, sync::Arc};
@@ -21,7 +21,7 @@ use crate::{
 /// Objects, collections and sets nest up to this level.
 const MAX_DEPTH: usize = 64;
 
-const FORM_EXTENSIONS: [&str; 3] = ["lfm", "dfm", "fmx"];
+const FORM_EXTENSIONS: [&str; 4] = ["lfm", "dfm", "fmx", "xfm"];
 
 #[derive(Debug, Default)]
 struct FormObject {
@@ -320,16 +320,28 @@ impl<'w> FormCursor<'w> {
         }))
     }
 
-    pub fn definition_link(&self) -> FeatureResult<Option<LocationLink>> {
+    pub fn source(&self) -> &SourceText {
+        &self.source
+    }
+
+    pub fn unit(&self) -> UnitKey {
+        self.unit
+    }
+
+    pub fn reference(&self) -> FeatureResult<Option<FormReference>> {
         let semantics = Semantics::new(self.workspace);
         let references = form_references(&semantics, self.unit, &self.source.text, &|_| true);
         self.workspace.check_cancelled()?;
-        let reference = references.into_iter().find(|reference| {
+        Ok(references.into_iter().find(|reference| {
             reference.range.start <= self.offset && self.offset <= reference.range.end
-        });
-        let Some(reference) = reference else {
+        }))
+    }
+
+    pub fn definition_link(&self) -> FeatureResult<Option<LocationLink>> {
+        let Some(reference) = self.reference()? else {
             return Ok(None);
         };
+        let semantics = Semantics::new(self.workspace);
         // An event leads to the code and not to the header.
         let definition = match reference.definition {
             Definition::Declaration(declaration) => {

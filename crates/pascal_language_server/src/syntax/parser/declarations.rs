@@ -545,11 +545,17 @@ impl Parser {
                     && !self.at_helper(self.position + 1)
             }
             TokenKind::Keyword(Keyword::Class) => {
-                (self.at_class_member_procedure()
-                    || matches!(
-                        self.next_kind(),
-                        TokenKind::Keyword(Keyword::Property | Keyword::Var | Keyword::Const)
-                    ))
+                let starts_type = self.position > 0
+                    && matches!(
+                        self.kind_at(self.position - 1),
+                        TokenKind::Equal | TokenKind::Keyword(Keyword::Type)
+                    );
+                !starts_type
+                    && (self.at_class_member_procedure()
+                        || matches!(
+                            self.next_kind(),
+                            TokenKind::Keyword(Keyword::Property | Keyword::Var | Keyword::Const)
+                        ))
                     && self.is_next_line_item(self.position)
             }
             TokenKind::Keyword(Keyword::Constructor | Keyword::Destructor | Keyword::Property) => {

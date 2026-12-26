@@ -6,10 +6,10 @@ path_suffixes = [
     "lpr", "LPR",
     "dpr", "Dpr", "DPR",
     "dpk", "Dpk", "DPK",
-    "inc", "Inc", "INC",
     "p", "P",
 ]
-first_line_pattern = '^\s*\{.*-\*-.*\b(pascal|delphi)\b.*-\*-|^#!.*\binstantfpc\b'
+# `.inc` is shared with other languages, so it is Pascal only when the file looks like Pascal.
+first_line_pattern = '(?i)^\s*\{.*-\*-.*\b(pascal|delphi)\b.*-\*-|^#!.*\binstantfpc\b|^\s*(?:\{\$|\{\s*[^"\s]|\(\*|unit\b|program\b|library\b|package\b|procedure\b|function\b|constructor\b|destructor\b|const\b|type\b|var\b|begin\b)'
 modeline_aliases = ["pascal", "delphi", "opascal", "objectpascal", "objpas", "fpc"]
 code_fence_block_name = "pascal"
 tab_size = 2
@@ -56,7 +56,7 @@ increase_indent_pattern = '''(?ix)
 | ^ \s* (?: strict \s+ )? (?: private | protected | public | published ) (?: \s+ (?: const | type | (?: class \s+ )? var ) )?
   (?: \s+ | \{[^}]*\} | //.*$ )* $
 '''
-decrease_indent_pattern = '(?i)^\s*(?:(?:end|until|finally|except)\b|[)\]])'
+decrease_indent_pattern = '(?i)^\s*(?:end|until|finally|except)\b'
 indent_next_line_pattern = '''(?ix)
 ^(?!\s*\{\$)
 (?: (?> '[^']*' | \{[^}]*(?:\}|$) | \(\*.*?\*\) | //.*$ | [\w&$\#]+ | . ) )*?
@@ -85,6 +85,11 @@ indent = "indent_outdent"
 before_text = '^(?:[^\[]|\[[^\]]*\])*\[$'
 after_text = '^\s*\]'
 indent = "indent_outdent"
+
+# After the last parameter of a continued header, `var` and `begin` return to the header column.
+[[on_enter.rules]]
+before_text = '(?i)^\s*[\w,& ]+\s*:[^;]*\);\s*$'
+indent = "outdent"
 
 # The lines of a `uses` clause. The one that ends it is followed by a line at the column of `uses`.
 [[on_enter.rules]]
