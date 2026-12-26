@@ -1,11 +1,12 @@
 use serde::Deserialize;
-use util::ResultExt as _;
+use serde_json::{Map, Value};
+use util::{ResultExt as _, shell::ShellKind};
 
 use crate::{
-    DebugScenario, DebugTaskFile, EnvVariableReplacer, TcpArgumentsTemplate, VariableName,
+    BuildTaskDefinition, DebugScenario, DebugTaskFile, EnvVariableReplacer, TcpArgumentsTemplate,
+    VariableName,
 };
 
-// TODO support preLaunchTask linkage with other tasks
 #[derive(Clone, Debug, PartialEq)]
 struct VsCodeDebugTaskDefinition {
     r#type: String,
@@ -65,17 +66,27 @@ impl VsCodeDebugTaskDefinition {
         let label = replacer.replace(&self.name);
         let mut config = replacer.replace_value(self.other_attributes);
         let adapter = task_type_to_adapter_name(&self.r#type);
-        if let Some(config) = config.as_object_mut()
-            && matches!(adapter.as_str(), "JavaScript" | "Bun")
-        {
-            config.insert("type".to_owned(), self.r#type.clone().into());
-            if let Some(port) = self.port.take() {
-                config.insert("port".to_owned(), port.into());
+        let mut build = None;
+        if let Some(config) = config.as_object_mut() {
+            match adapter.as_str() {
+                "JavaScript" | "Bun" => {
+                    config.insert("type".to_owned(), self.r#type.clone().into());
+                    if let Some(port) = self.port.take() {
+                        config.insert("port".to_owned(), port.into());
+                    }
+                }
+                // Other adapters keep ignoring `preLaunchTask`: there it often starts a server
+                // which never exits, and a build task has to exit before the program is started.
+                "CodeLLDB" | "GDB" | "Pascal" => build = take_pre_launch_task(config),
+                _ => {}
+            }
+            if matches!(self.r#type.as_str(), "gdb" | "lldb-mi") {
+                convert_native_debug_configuration(config);
             }
         }
         let definition = DebugScenario {
             label: label.into(),
-            build: None,
+            build,
             adapter: adapter.into(),
             tcp_connection: self.port.map(|port| TcpArgumentsTemplate {
                 port: Some(port),
@@ -86,6 +97,65 @@ impl VsCodeDebugTaskDefinition {
         };
         Ok(definition)
     }
+}
+
+fn take_pre_launch_task(config: &mut Map<String, Value>) -> Option<BuildTaskDefinition> {
+    let label = config.get("preLaunchTask")?.as_str()?;
+    // The default build task is not known here.
+    if label.contains("${") {
+        return None;
+    }
+    let build = BuildTaskDefinition::ByName(label.to_owned().into());
+    config.remove("preLaunchTask");
+    Some(build)
+}
+
+/// Converts the attributes of the extension Native Debug (webfreak.debug) to those of the debug
+/// adapters of GDB and CodeLLDB.
+fn convert_native_debug_configuration(config: &mut Map<String, Value>) {
+    for (name, new_name) in [
+        ("arguments", "args"),
+        ("gdbpath", "gdb_path"),
+        ("stopAtEntry", "stopOnEntry"),
+        ("executable", "program"),
+    ] {
+        if let Some(value) = config.remove(name) {
+            config.entry(new_name).or_insert(value);
+        }
+    }
+    if let Some(arguments) = config.get("args").and_then(Value::as_str)
+        && let Some(arguments) = ShellKind::Posix.split(arguments)
+    {
+        config.insert("args".to_owned(), arguments.into());
+    }
+
+    let is_remote = config.get("remote") == Some(&Value::Bool(true));
+    let Some(target) = config
+        .get("target")
+        .and_then(Value::as_str)
+        .filter(|_| !is_remote)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    if config.get("request").and_then(Value::as_str) == Some("attach") {
+        let process_id = target.parse::<u32>().map(Value::from);
+        let process_id = process_id.unwrap_or_else(|_| target.into());
+        config.entry("pid").or_insert(process_id);
+    } else {
+        // GDB is started in `cwd`, so that is what a relative target is relative to.
+        let is_relative = !target.starts_with(['/', '\\', '$', '~']) && !target.contains(':');
+        let program = match config.get("cwd").and_then(Value::as_str) {
+            Some(directory) if is_relative => format!(
+                "{}/{}",
+                directory.trim_end_matches('/'),
+                target.strip_prefix("./").unwrap_or(&target)
+            ),
+            _ => target,
+        };
+        config.entry("program").or_insert(program.into());
+    }
+    config.remove("target");
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -124,7 +194,9 @@ fn task_type_to_adapter_name(task_type: &str) -> String {
         "bun" | "bun-dap-x" => "Bun",
         "go" => "Delve",
         "php" => "Xdebug",
-        "cppdbg" | "lldb" => "CodeLLDB",
+        "cppdbg" | "lldb" | "lldb-mi" => "CodeLLDB",
+        "gdb" => "GDB",
+        "fpDebug" | "fpdebug" | "fpc" | "pascal" => "Pascal",
         "debugpy" => "Debugpy",
         "rdbg" => "rdbg",
         _ => task_type,
@@ -136,7 +208,10 @@ fn task_type_to_adapter_name(task_type: &str) -> String {
 mod tests {
     use serde_json::json;
 
-    use crate::{DebugScenario, DebugTaskFile, VariableName};
+    use crate::{
+        BuildTaskDefinition, DebugScenario, DebugTaskFile, TaskTemplates, VariableName,
+        VsCodeTaskFile,
+    };
 
     use super::{VsCodeDebugTaskFile, apply_platform_overrides};
 
@@ -402,6 +477,200 @@ mod tests {
                 error.to_string().contains(expected_error),
                 "expected {expected_error:?} for {launch_json}, got {error}"
             );
+        }
+    }
+
+    fn convert_configuration(configuration: serde_json::Value) -> DebugScenario {
+        let parsed: VsCodeDebugTaskFile =
+            serde_json::from_value(json!({ "configurations": [configuration] }))
+                .expect("deserializing launch.json");
+        let mut zed = DebugTaskFile::try_from(parsed).expect("converting to Zed debug templates");
+        zed.0.pop().expect("configuration should convert")
+    }
+
+    #[test]
+    fn test_native_debug_configurations() {
+        let launch = convert_configuration(json!({
+            "name": "Debug",
+            "type": "gdb",
+            "request": "launch",
+            "target": "./app",
+            "cwd": "${workspaceRoot}/bin/debug",
+            "arguments": "--port 80 \"a b\"",
+            "stopAtEntry": true,
+            "gdbpath": "/opt/gdb",
+            "valuesFormatting": "parseText",
+            "preLaunchTask": "Build",
+        }));
+        pretty_assertions::assert_eq!(
+            launch,
+            DebugScenario {
+                label: "Debug".into(),
+                adapter: "GDB".into(),
+                config: json!({
+                    "request": "launch",
+                    "program": "${ZED_WORKTREE_ROOT}/bin/debug/app",
+                    "cwd": "${ZED_WORKTREE_ROOT}/bin/debug",
+                    "args": ["--port", "80", "a b"],
+                    "stopOnEntry": true,
+                    "gdb_path": "/opt/gdb",
+                    "valuesFormatting": "parseText",
+                }),
+                tcp_connection: None,
+                build: Some(BuildTaskDefinition::ByName("Build".into())),
+            }
+        );
+
+        for (configuration, expected) in [
+            (
+                json!({
+                    "type": "lldb-mi",
+                    "request": "launch",
+                    "target": "${workspaceFolder}/app",
+                    "cwd": "/run",
+                }),
+                json!({
+                    "request": "launch",
+                    "program": "${ZED_WORKTREE_ROOT}/app",
+                    "cwd": "/run",
+                }),
+            ),
+            (
+                json!({
+                    "type": "gdb",
+                    "request": "attach",
+                    "executable": "./app",
+                    "target": "4285",
+                }),
+                json!({ "request": "attach", "program": "./app", "pid": 4285 }),
+            ),
+            (
+                json!({
+                    "type": "gdb",
+                    "request": "attach",
+                    "executable": "./app",
+                    "target": ":2345",
+                    "remote": true,
+                }),
+                json!({
+                    "request": "attach",
+                    "program": "./app",
+                    "target": ":2345",
+                    "remote": true,
+                }),
+            ),
+        ] {
+            let mut configuration = configuration;
+            configuration["name"] = "Debug".into();
+            pretty_assertions::assert_eq!(convert_configuration(configuration).config, expected);
+        }
+    }
+
+    /// The files of a real project for the extension Native Debug.
+    #[test]
+    fn test_project_of_native_debug() {
+        let tasks = r#"{
+            "version": "2.0.0",
+            "runner": "terminal",
+            "tasks": [
+                {
+                    "label": "Debug",
+                    "command": "./build.sh",
+                    "args": ["compile"],
+                    "type": "shell",
+                    "presentation": {
+                        "echo": true,
+                        "reveal": "always",
+                        "focus": false,
+                        "panel": "shared"
+                    },
+                    "problemMatcher": {
+                        "owner": "external",
+                        "fileLocation": ["absolute"],
+                        "pattern": {
+                            "regexp": "(\\/?(?:[^\\/:*?\\\"<>|\\r\\n]+\\/)*[^\\/\\s\\(:*?\\\"<>|\\r\\n]*)\\((\\d+),(\\d+)\\)\\s.*(Fatal|Error|Warning|Hint|Note):\\s\\((\\d+)\\)\\s(.*)$",
+                            "file": 1,
+                            "line": 2,
+                            "column": 3,
+                            "severity": 4,
+                            "code": 5,
+                            "message": 6
+                        },
+                        "severity": "error"
+                    },
+                    "group": { "kind": "build", "isDefault": true }
+                },
+                {
+                    "label": "Clean and Build",
+                    "command": "./build.sh",
+                    "args": ["clean"],
+                    "type": "shell"
+                },
+            ]
+        }"#;
+        let launch = r#"{
+            "version": "0.2.0",
+            "configurations": [
+                {
+                    "name": "Debug",
+                    "type": "gdb",
+                    "request": "launch",
+                    "target": "./dfe",
+                    "cwd": "${workspaceRoot}/bin/debug",
+                    "valuesFormatting": "parseText",
+                    "preLaunchTask": "Debug",
+                    "windows": {
+                        "target": "./dfe.exe"
+                    }
+                }
+            ]
+        }"#;
+        let tasks: VsCodeTaskFile = serde_json_lenient::from_str(tasks).unwrap();
+        let tasks = TaskTemplates::try_from(tasks).unwrap();
+        let launch: VsCodeDebugTaskFile = serde_json_lenient::from_str(launch).unwrap();
+        let scenarios = DebugTaskFile::try_from(launch).unwrap();
+
+        let program = if cfg!(windows) { "dfe.exe" } else { "dfe" };
+        pretty_assertions::assert_eq!(
+            scenarios.0,
+            [DebugScenario {
+                label: "Debug".into(),
+                adapter: "GDB".into(),
+                config: json!({
+                    "request": "launch",
+                    "program": format!("${{ZED_WORKTREE_ROOT}}/bin/debug/{program}"),
+                    "cwd": "${ZED_WORKTREE_ROOT}/bin/debug",
+                    "valuesFormatting": "parseText",
+                }),
+                tcp_connection: None,
+                build: Some(BuildTaskDefinition::ByName("Debug".into())),
+            }]
+        );
+        let build = tasks.0.iter().find(|task| task.label == "Debug").unwrap();
+        assert_eq!(build.command, "./build.sh");
+        assert_eq!(build.args, ["compile"]);
+    }
+
+    #[test]
+    fn test_pre_launch_tasks() {
+        for (debug_type, label, adapter, expected) in [
+            ("cppdbg", "Build", "CodeLLDB", true),
+            ("lldb", "Build", "CodeLLDB", true),
+            ("fpDebug", "Build", "Pascal", true),
+            ("pascal", "Build", "Pascal", true),
+            ("gdb", "${defaultBuildTask}", "GDB", false),
+            ("node", "Start server", "JavaScript", false),
+        ] {
+            let scenario = convert_configuration(json!({
+                "name": "Debug",
+                "type": debug_type,
+                "request": "launch",
+                "program": "app",
+                "preLaunchTask": label,
+            }));
+            assert_eq!(scenario.adapter.as_ref(), adapter);
+            let expected = expected.then(|| BuildTaskDefinition::ByName(label.into()));
+            assert_eq!(scenario.build, expected, "{debug_type}");
         }
     }
 

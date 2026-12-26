@@ -1,0 +1,115 @@
+name = "Pascal"
+grammar = "pascal"
+path_suffixes = [
+    "pas", "Pas", "PAS",
+    "pp", "PP",
+    "lpr", "LPR",
+    "dpr", "Dpr", "DPR",
+    "dpk", "Dpk", "DPK",
+    "p", "P",
+]
+# `.inc` is shared with other languages, so it is Pascal only when the file looks like Pascal.
+first_line_pattern = '(?i)^\s*\{.*-\*-.*\b(pascal|delphi)\b.*-\*-|^#!.*\binstantfpc\b|^\s*(?:\{\$|\{\s*[^"\s]|\(\*|unit\b|program\b|library\b|package\b|procedure\b|function\b|constructor\b|destructor\b|const\b|type\b|var\b|begin\b)'
+modeline_aliases = ["pascal", "delphi", "opascal", "objectpascal", "objpas", "fpc"]
+code_fence_block_name = "pascal"
+tab_size = 2
+line_comments = ["// ", "/// "]
+block_comment = { start = "{ ", prefix = "", end = " }", tab_size = 0 }
+documentation_comment = { start = "{**", prefix = "* ", end = "}", tab_size = 1 }
+autoclose_before = ";:.,=}])>"
+# `begin` and `end` are not here because these pairs have no word boundaries: `begin` would also be
+# closed at the end of `mybegin`.
+brackets = [
+    { start = "{", end = "}", close = true, newline = false, not_in = ["string", "comment"] },
+    { start = "[", end = "]", close = true, newline = true, not_in = ["comment"] },
+    { start = "(", end = ")", close = true, newline = true, not_in = ["comment"] },
+    { start = "'", end = "'", close = true, newline = false, not_in = ["string", "comment"] },
+    { start = "(*", end = "*)", close = false, newline = false, not_in = ["string", "comment"] },
+    { start = "<", end = ">", close = false, newline = true, not_in = ["string", "comment"] },
+]
+collapsed_placeholder = " { ... } "
+debuggers = ["Pascal", "GDB", "CodeLLDB"]
+
+# The patterns start with a run of code, strings and comments, so that a keyword inside a string or a
+# comment is not taken as one. After it there can only be comments.
+[on_enter]
+brackets = [["[", "]"], ["(", ")"]]
+
+[on_enter.indentation_rules]
+increase_indent_pattern = '''(?ix)
+^(?!\s*\{\$)
+(?: (?> '[^']*' | \{[^}]*(?:\}|$) | \(\*.*?\*\) | //.*$ | [\w&$\#]+ | . ) )*?
+(?<![\w&.])
+(?:
+    (?: begin | try | finally | except | repeat | asm | record | initialization | finalization )
+  | case \b .* \b of
+  | (?<= = ) \s* (?: packed \s+ | bitpacked \s+ )? (?: class | object | record | interface | dispinterface | objcclass | objcprotocol | objccategory | cppclass )
+    (?: \s+ (?: abstract | sealed ) )?
+    (?: \s+ external (?: \s+ (?: name \s+ )? '[^']*' )* )?
+    (?: \s* \( [^()]* \) )?
+  | (?: class | record | type ) \s+ helper (?: \s* \( [^()]* \) )? \s+ for \s+ [\w.<>, ]+
+  | (?<= \( ) | (?<= \[ )
+)
+(?: \s+ | \{[^}]*\} | \(\*.*?\*\) | //.*$ )* $
+| ^ \s* (?: class \s+ )? (?: var | const | type | threadvar | resourcestring | label )
+  (?: \s+ | \{[^}]*\} | //.*$ )* $
+| ^ \s* (?: strict \s+ )? (?: private | protected | public | published ) (?: \s+ (?: const | type | (?: class \s+ )? var ) )?
+  (?: \s+ | \{[^}]*\} | //.*$ )* $
+'''
+decrease_indent_pattern = '(?i)^\s*(?:end|until|finally|except)\b'
+indent_next_line_pattern = '''(?ix)
+^(?!\s*\{\$)
+(?: (?> '[^']*' | \{[^}]*(?:\}|$) | \(\*.*?\*\) | //.*$ | [\w&$\#]+ | . ) )*?
+(?:
+    (?<![\w&.]) (?: then | do | else )
+  | :=
+  | ^ \s* (?: uses | exports | requires | contains ) \b [^;]*?
+  | ^ \s* (?! (?: public | private | protected | published | default ) \b ) [\w&$\#'.,\ \-]+ :
+)
+(?: \s+ | \{[^}]*\} | \(\*.*?\*\) | //.*$ )* $
+'''
+# Directives are often at the first column.
+unindented_line_pattern = '^\s*\{\$[^}]*\}\s*$'
+
+[[on_enter.rules]]
+before_text = '(?i)(?<![\w&.])(?:begin|try|repeat|asm|record)\s*$'
+after_text = '(?i)^\s*(?:end|until)\b'
+indent = "indent_outdent"
+
+[[on_enter.rules]]
+before_text = '^(?:[^(]|\([^)]*\))*\($'
+after_text = '^\s*\)'
+indent = "indent_outdent"
+
+[[on_enter.rules]]
+before_text = '^(?:[^\[]|\[[^\]]*\])*\[$'
+after_text = '^\s*\]'
+indent = "indent_outdent"
+
+# After the last parameter of a continued header, `var` and `begin` return to the header column.
+[[on_enter.rules]]
+before_text = '(?i)^\s*[\w,& ]+\s*:[^;]*\);\s*$'
+indent = "outdent"
+
+# The lines of a `uses` clause. The one that ends it is followed by a line at the column of `uses`.
+[[on_enter.rules]]
+before_text = '''(?i)^\s*[\w.]+(?:\s+in\s+'[^']*')?(?:\s*,\s*[\w.]+(?:\s+in\s+'[^']*')?)*\s*,\s*$'''
+previous_line_text = '(?i)^\s*(?:uses|exports|requires|contains)\b[^;]*$'
+indent = "none"
+
+[[on_enter.rules]]
+before_text = '''(?i)^\s+[\w.]+(?:\s+in\s+'[^']*')?(?:\s*,\s*[\w.]+(?:\s+in\s+'[^']*')?)*\s*;\s*$'''
+previous_line_text = '''(?i)^\s+[\w.]+(?:\s+in\s+'[^']*')?(?:\s*,\s*[\w.]+(?:\s+in\s+'[^']*')?)*\s*,\s*$'''
+indent = "outdent"
+
+[[on_enter.rules]]
+before_text = '^$'
+previous_line_text = '''(?i)^\s+[\w.]+(?:\s+in\s+'[^']*')?(?:\s*,\s*[\w.]+(?:\s+in\s+'[^']*')?)*\s*;\s*$'''
+indent = "none"
+
+# Continue a line comment when pressing enter in the middle of it.
+[[on_enter.rules]]
+before_text = '^\s*//\s*\S|\s//\s+\S'
+after_text = '^(?!\s*$)'
+indent = "none"
+append_text = "// "

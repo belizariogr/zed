@@ -183,6 +183,13 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
     ("nix", &["nix"]),
     ("ocaml", &["ml", "mli", "mlx"]),
     ("odin", &["odin"]),
+    (
+        "pascal",
+        &[
+            "dfm", "dpk", "dpr", "dproj", "lfm", "lpi", "lpk", "lpr", "pas", "pp", "DFM", "DPK",
+            "DPR", "PAS",
+        ],
+    ),
     ("php", &["php"]),
     (
         "prettier",
@@ -203,7 +210,6 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
         ],
     ),
     ("prisma", &["prisma"]),
-    ("puppet", &["pp"]),
     ("python", &["py"]),
     ("r", &["r", "R"]),
     ("react", &["cjsx", "ctsx", "jsx", "mjsx", "mtsx", "tsx"]),
@@ -355,6 +361,7 @@ const FILE_ICONS: &[(&str, &str)] = &[
     ("nix", "icons/file_icons/nix.svg"),
     ("ocaml", "icons/file_icons/ocaml.svg"),
     ("odin", "icons/file_icons/odin.svg"),
+    ("pascal", "icons/file_icons/pascal.svg"),
     ("phoenix", "icons/file_icons/phoenix.svg"),
     ("php", "icons/file_icons/php.svg"),
     ("prettier", "icons/file_icons/prettier.svg"),

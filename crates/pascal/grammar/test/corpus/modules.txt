@@ -1,0 +1,152 @@
+================================================================================
+Unit
+================================================================================
+
+unit Foo.Bar;
+
+interface
+
+uses SysUtils, Classes;
+
+implementation
+
+uses Forms;
+
+initialization
+  Run;
+finalization
+end.
+ignored
+
+--------------------------------------------------------------------------------
+
+(root
+  (unit
+    (kUnit)
+    (moduleName
+      (identifier)
+      (kDot)
+      (identifier))
+    (interface
+      (kInterface)
+      (declUses
+        (kUses)
+        (moduleName
+          (identifier))
+        (moduleName
+          (identifier))))
+    (implementation
+      (kImplementation)
+      (declUses
+        (kUses)
+        (moduleName
+          (identifier))))
+    (initialization
+      (kInitialization)
+      (statement
+        (identifier)))
+    (finalization
+      (kFinalization))
+    (kEnd)
+    (kEndDot)
+    (blockComment)))
+
+================================================================================
+Program
+================================================================================
+
+program Foo;
+uses Bar in 'lib/Bar.pas';
+begin
+  Run;
+end.
+
+--------------------------------------------------------------------------------
+
+(root
+  (program
+    (kProgram)
+    (moduleName
+      (identifier))
+    (declUses
+      (kUses)
+      (moduleName
+        (identifier))
+      (kIn)
+      (literalString))
+    (block
+      (kBegin)
+      (statement
+        (identifier))
+      (kEnd))
+    (kEndDot)))
+
+================================================================================
+Unit cut in the middle of a class and of a routine
+================================================================================
+
+unit Foo;
+interface
+type
+  TFoo = class
+    procedure Run;
+implementation
+procedure TFoo.Run;
+begin
+  if Ready then
+  begin
+    Self.
+procedure Other;
+begin
+end;
+end.
+
+--------------------------------------------------------------------------------
+
+(root
+  (unit
+    (kUnit)
+    (moduleName
+      (identifier))
+    (interface
+      (kInterface)
+      (declTypes
+        (kType)
+        (declType
+          (identifier)
+          (kEq)
+          (declClass
+            (kClass)
+            (declProc
+              (kProcedure)
+              (identifier))))))
+    (implementation
+      (kImplementation)
+      (defProc
+        (declProc
+          (kProcedure)
+          (genericDot
+            (identifier)
+            (kDot)
+            (identifier)))
+        (block
+          (kBegin)
+          (if
+            (kIf)
+            (identifier)
+            (kThen)
+            (block
+              (kBegin)
+              (statement
+                (exprDot
+                  (identifier)
+                  (kDot)))))))
+      (defProc
+        (declProc
+          (kProcedure)
+          (identifier))
+        (block
+          (kBegin)
+          (kEnd))))
+    (kEnd)
+    (kEndDot)))

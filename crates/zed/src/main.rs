@@ -269,6 +269,14 @@ fn main() {
         return;
     }
 
+    if args.pascal_language_server {
+        if let Err(error) = pascal_language_server::run_stdio() {
+            eprintln!("{error:#}");
+            process::exit(1);
+        }
+        return;
+    }
+
     if args.dump_all_actions {
         dump_all_gpui_actions();
         return;
@@ -552,6 +560,7 @@ fn main() {
 
         debug_adapter_extension::init(extension_host_proxy.clone(), cx);
         languages::init(languages.clone(), fs.clone(), managed_resources.clone(), cx);
+        pascal::init(languages.clone(), cx);
         let user_store = cx.new(|cx| UserStore::new(client.clone(), cx));
         let workspace_store = cx.new(|cx| WorkspaceStore::new(client.clone(), cx));
 
@@ -649,6 +658,7 @@ fn main() {
         watcher_debug::init(app_state.clone(), cx);
         auto_update::init(client.clone(), cx);
         dap_adapters::init(cx);
+        pascal::init_debugger(cx);
         auto_update_ui::init(cx);
         reliability::init(client.clone(), app_state.workspace_store.clone(), cx);
         extension_host::init(
@@ -741,6 +751,7 @@ fn main() {
         channel::init(&app_state.client, app_state.user_store.clone(), cx);
         search::init(cx);
         lsp_locations::init(cx);
+        pascal_ui::init(cx);
         cx.set_global(workspace::PaneSearchBarCallbacks {
             setup_search_bar: |languages, toolbar, window, cx| {
                 let search_bar = cx.new(|cx| search::BufferSearchBar::new(languages, window, cx));
@@ -2227,6 +2238,10 @@ struct Args {
     /// Output current environment variables as JSON to stdout
     #[arg(long, hide = true)]
     printenv: bool,
+
+    /// Run as the language server for Pascal, which talks over stdin and stdout.
+    #[arg(long, hide = true)]
+    pascal_language_server: bool,
 
     /// Record an ETW trace. Must be run as administrator.
     #[cfg(target_os = "windows")]

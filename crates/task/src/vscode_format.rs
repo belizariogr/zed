@@ -61,6 +61,8 @@ enum Command {
         script: String,
         path: Option<String>,
     },
+    // Both run a command too, just without a shell.
+    #[serde(alias = "process", alias = "cppbuild")]
     Shell {
         command: String,
         #[serde(default)]
@@ -133,6 +135,11 @@ impl VsCodeTaskDefinition {
             }
             template.env = options.env;
         }
+        template.is_background = self
+            .other_attributes
+            .get("isBackground")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
         Ok(Some(template))
     }
 }
@@ -241,6 +248,26 @@ mod tests {
 
         let tasks: TaskTemplates = vscode_definitions.try_into().unwrap();
         assert_eq!(tasks.0, expected);
+    }
+
+    #[test]
+    fn can_deserialize_tasks_without_a_shell() {
+        for task_type in ["process", "cppbuild"] {
+            let tasks: VsCodeTaskFile = serde_json::from_value(serde_json::json!({
+                "tasks": [{ "label": "Build", "type": task_type, "command": "lazbuild", "args": ["app.lpi"] }],
+            }))
+            .unwrap();
+            let tasks = TaskTemplates::try_from(tasks).unwrap();
+            assert_eq!(
+                tasks.0,
+                vec![TaskTemplate {
+                    label: "Build".to_owned(),
+                    command: "lazbuild".to_owned(),
+                    args: vec!["app.lpi".to_owned()],
+                    ..Default::default()
+                }]
+            );
+        }
     }
 
     #[test]
@@ -476,6 +503,7 @@ mod tests {
                 command: "npm".to_string(),
                 args: vec!["run".to_string(), "watch".to_string()],
                 cwd: Some("$ZED_WORKTREE_ROOT/editors/code/".to_string()),
+                is_background: true,
                 ..Default::default()
             },
             TaskTemplate {

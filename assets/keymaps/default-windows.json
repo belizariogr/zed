@@ -1766,4 +1766,14 @@
       "escape": "tabular_data::ClearSelection",
     },
   },
+  // Below the "!Terminal" bindings on purpose: the last of the bindings that match wins.
+  {
+    "context": "Editor && mode == full && pascal",
+    "use_key_equivalents": true,
+    "bindings": {
+      "ctrl-shift-up": "pascal::ToggleDeclarationImplementation",
+      "ctrl-shift-down": "pascal::ToggleDeclarationImplementation",
+      "ctrl-shift-c": "pascal::CompleteCode",
+    },
+  },
 ]

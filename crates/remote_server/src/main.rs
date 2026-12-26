@@ -19,6 +19,9 @@ struct Cli {
     /// Used for loading the environment from the project.
     #[arg(long, hide = true)]
     printenv: bool,
+    /// Run as the language server for Pascal, which talks over stdin and stdout.
+    #[arg(long, hide = true)]
+    pascal_language_server: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -37,6 +40,10 @@ fn main() -> anyhow::Result<()> {
     if cli.printenv {
         util::shell_env::print_env();
         return Ok(());
+    }
+
+    if cli.pascal_language_server {
+        return pascal_language_server::run_stdio();
     }
 
     if let Some(command) = cli.command {

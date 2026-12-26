@@ -3822,6 +3822,7 @@ fn languages_and_tools_page(cx: &App) -> SettingsPage {
                 inline_diagnostics_section(),
                 lsp_pull_diagnostics_section(),
                 lsp_highlights_section(),
+                crate::pages::pascal_section(),
                 languages_list_section(cx),
             )
         },

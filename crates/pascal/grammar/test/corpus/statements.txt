@@ -1,0 +1,331 @@
+================================================================================
+Statements
+================================================================================
+
+procedure Foo;
+var
+  I: Integer;
+begin
+  for I := 0 to High(List) do
+    List[I] := nil;
+  for var Item in Items do Item.Free;
+  while not Done do Inc(I);
+  repeat Dec(I) until I <= 0;
+  case I of
+    1, 3..5: Exit;
+  else
+    raise Exception.CreateFmt('%d', [I]) at Address;
+  end;
+  with Self do
+    try
+      goto 1;
+    except
+      on E: EFoo do Handle(E);
+      else raise;
+    end;
+end;
+
+--------------------------------------------------------------------------------
+
+(root
+  (defProc
+    (declProc
+      (kProcedure)
+      (identifier))
+    (declVars
+      (kVar)
+      (declVar
+        (identifier)
+        (typeref
+          (identifier))))
+    (block
+      (kBegin)
+      (for
+        (kFor)
+        (assignment
+          (identifier)
+          (kAssign)
+          (literalNumber))
+        (kTo)
+        (exprCall
+          (identifier)
+          (exprArgs
+            (identifier)))
+        (kDo)
+        (assignment
+          (exprSubscript
+            (identifier)
+            (exprArgs
+              (identifier)))
+          (kAssign)
+          (kNil)))
+      (foreach
+        (kFor)
+        (varDef
+          (kVar)
+          (identifier))
+        (kIn)
+        (identifier)
+        (kDo)
+        (statement
+          (exprDot
+            (identifier)
+            (kDot)
+            (identifier))))
+      (while
+        (kWhile)
+        (exprUnary
+          (kNot)
+          (identifier))
+        (kDo)
+        (statement
+          (exprCall
+            (identifier)
+            (exprArgs
+              (identifier)))))
+      (repeat
+        (kRepeat)
+        (statements
+          (statement
+            (exprCall
+              (identifier)
+              (exprArgs
+                (identifier)))))
+        (kUntil)
+        (exprBinary
+          (identifier)
+          (kLte)
+          (literalNumber)))
+      (case
+        (kCase)
+        (identifier)
+        (kOf)
+        (caseCase
+          (caseLabel
+            (literalNumber)
+            (range
+              (literalNumber)
+              (kRange)
+              (literalNumber)))
+          (statement
+            (identifier)))
+        (caseElse
+          (kElse)
+          (raise
+            (kRaise)
+            (exprCall
+              (exprDot
+                (identifier)
+                (kDot)
+                (identifier))
+              (exprArgs
+                (literalString)
+                (exprBrackets
+                  (identifier))))
+            (kRaiseAt)
+            (identifier)))
+        (kEnd))
+      (with
+        (kWith)
+        (identifier)
+        (kDo)
+        (try
+          (kTry)
+          (statements
+            (goto
+              (kGoto)
+              (literalNumber)))
+          (kExcept)
+          (exceptionHandler
+            (kOn)
+            (identifier)
+            (typeref
+              (identifier))
+            (kDo)
+            (statement
+              (exprCall
+                (identifier)
+                (exprArgs
+                  (identifier)))))
+          (exceptionElse
+            (kElse)
+            (raise
+              (kRaise)))
+          (kEnd)))
+      (kEnd))))
+
+================================================================================
+Statements that are not written yet
+================================================================================
+
+procedure Foo;
+begin
+  if A then
+
+  while B do
+  begin
+    Foo.
+  end;
+  X :=
+  Y := A +
+end;
+
+procedure Bar;
+begin
+end;
+
+--------------------------------------------------------------------------------
+
+(root
+  (defProc
+    (declProc
+      (kProcedure)
+      (identifier))
+    (block
+      (kBegin)
+      (if
+        (kIf)
+        (identifier)
+        (kThen)
+        (while
+          (kWhile)
+          (identifier)
+          (kDo)
+          (block
+            (kBegin)
+            (statement
+              (exprDot
+                (identifier)
+                (kDot)))
+            (kEnd))))
+      (assignment
+        (identifier)
+        (kAssign))
+      (assignment
+        (identifier)
+        (kAssign)
+        (exprBinary
+          (identifier)
+          (kAdd)))
+      (kEnd)))
+  (defProc
+    (declProc
+      (kProcedure)
+      (identifier))
+    (block
+      (kBegin)
+      (kEnd))))
+
+================================================================================
+Generic calls and comparisons
+================================================================================
+
+begin
+  A := TList<Integer>.Create;
+  B := X < Y;
+  C := specialize Max<Integer>(A, B);
+end.
+
+--------------------------------------------------------------------------------
+
+(root
+  (block
+    (kBegin)
+    (assignment
+      (identifier)
+      (kAssign)
+      (exprDot
+        (exprTpl
+          (identifier)
+          (kLt)
+          (typerefArgs
+            (typeref
+              (identifier)))
+          (kGt))
+        (kDot)
+        (identifier)))
+    (assignment
+      (identifier)
+      (kAssign)
+      (exprBinary
+        (identifier)
+        (kLt)
+        (identifier)))
+    (assignment
+      (identifier)
+      (kAssign)
+      (exprCall
+        (exprTpl
+          (kSpecialize)
+          (identifier)
+          (kLt)
+          (typerefArgs
+            (typeref
+              (identifier)))
+          (kGt))
+        (exprArgs
+          (identifier)
+          (identifier))))
+    (kEnd))
+  (kEndDot))
+
+================================================================================
+Anonymous routines
+================================================================================
+
+begin
+  Run(procedure(A: Integer) begin Foo(A) end);
+end.
+
+--------------------------------------------------------------------------------
+
+(root
+  (block
+    (kBegin)
+    (statement
+      (exprCall
+        (identifier)
+        (exprArgs
+          (lambda
+            (kProcedure)
+            (declArgs
+              (declArg
+                (identifier)
+                (typeref
+                  (identifier))))
+            (block
+              (kBegin)
+              (statement
+                (exprCall
+                  (identifier)
+                  (exprArgs
+                    (identifier))))
+              (kEnd))))))
+    (kEnd))
+  (kEndDot))
+
+================================================================================
+Assembler
+================================================================================
+
+asm
+@loop:
+  mov eax, [ebx + 4] // comment
+  jne @loop
+end;
+
+--------------------------------------------------------------------------------
+
+(root
+  (asm
+    (kAsm)
+    (asmBody
+      (identifier)
+      (identifier)
+      (identifier)
+      (identifier)
+      (literalNumber)
+      (lineComment)
+      (identifier)
+      (identifier))
+    (kEnd)))

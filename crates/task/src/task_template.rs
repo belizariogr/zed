@@ -78,6 +78,9 @@ pub struct TaskTemplate {
     /// Hooks that this task runs when emitted.
     #[serde(default)]
     pub hooks: HashSet<TaskHook>,
+    /// A background task, such as a watcher, is not expected to exit.
+    #[serde(default)]
+    pub is_background: bool,
 }
 
 #[derive(Deserialize, Eq, PartialEq, Clone, Debug)]

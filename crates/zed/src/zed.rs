@@ -607,6 +607,8 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
             cx.new(|_| language_selector::ActiveBufferLanguage::new(workspace));
         let active_toolchain_language =
             cx.new(|cx| toolchain_selector::ActiveToolchain::new(workspace, window, cx));
+        let active_pascal_project =
+            cx.new(|cx| pascal_ui::ActiveProjectIndicator::new(workspace, cx));
         let vim_mode_indicator = cx.new(|cx| vim::ModeIndicator::new(window, cx));
         let pending_keystrokes_indicator =
             cx.new(|cx| which_key::PendingKeystrokesIndicator::new(window, cx));
@@ -640,6 +642,7 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
             status_bar.add_right_item(active_buffer_encoding, window, cx);
             status_bar.add_right_item(active_buffer_language, window, cx);
             status_bar.add_right_item(active_toolchain_language, window, cx);
+            status_bar.add_right_item(active_pascal_project, window, cx);
             status_bar.add_right_item(line_ending_indicator, window, cx);
             status_bar.add_right_item(cursor_position, window, cx);
             status_bar.add_right_item(image_info, window, cx);
@@ -6035,6 +6038,45 @@ mod tests {
     }
 
     #[gpui::test]
+    fn test_pascal_bindings(cx: &mut TestAppContext) {
+        init_keymap_test(cx);
+
+        for (default_keymap, vscode_keymap) in [
+            ("keymaps/default-linux.json", "keymaps/linux/vscode.json"),
+            ("keymaps/default-windows.json", "keymaps/linux/vscode.json"),
+            ("keymaps/default-macos.json", "keymaps/macos/vscode.json"),
+        ] {
+            for (keystroke, action) in [
+                ("ctrl-shift-up", "pascal::ToggleDeclarationImplementation"),
+                ("ctrl-shift-down", "pascal::ToggleDeclarationImplementation"),
+                ("ctrl-shift-c", "pascal::CompleteCode"),
+            ] {
+                let mut first_binding_in = |context_stack| {
+                    base_keymap_bindings_for(
+                        default_keymap,
+                        vscode_keymap,
+                        keystroke,
+                        context_stack,
+                        cx,
+                    )
+                    .into_iter()
+                    .next()
+                };
+                assert_eq!(
+                    first_binding_in("Workspace > Pane > Editor mode=full pascal").as_deref(),
+                    Some(action),
+                    "{keystroke} in {default_keymap}"
+                );
+                assert_ne!(
+                    first_binding_in("Workspace > Pane > Editor mode=full").as_deref(),
+                    Some(action),
+                    "{keystroke} in {default_keymap}"
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
     async fn test_base_keymap(cx: &mut gpui::TestAppContext) {
         let executor = cx.executor();
         let app_state = init_keymap_test(cx);
@@ -6383,6 +6425,7 @@ mod tests {
                 "outline",
                 "outline_panel",
                 "pane",
+                "pascal",
                 "picker",
                 "project_bookmarks",
                 "project_panel",
@@ -6559,6 +6602,7 @@ mod tests {
         let node_runtime = cx.new(|_| managed_resources::ManagedResourceStore::default());
         cx.update(|cx| {
             languages::init(languages.clone(), fs, node_runtime, cx);
+            pascal::init(languages.clone(), cx);
         });
         for name in languages.language_names() {
             languages
@@ -6653,6 +6697,7 @@ mod tests {
             initialize_workspace(app_state.clone(), cx);
             search::init(cx);
             lsp_locations::init(cx);
+            pascal_ui::init(cx);
             cx.set_global(workspace::PaneSearchBarCallbacks {
                 setup_search_bar: |languages, toolbar, window, cx| {
                     let search_bar =

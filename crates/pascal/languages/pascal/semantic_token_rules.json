@@ -1,0 +1,61 @@
+// The server reports constants with the `readonly` modifier, and `Self`, `Result` and other
+// identifiers of the compiler with `defaultLibrary`. The types `usedUnit`, `inactiveCode` for what
+// `{$IFDEF}` switches off, `exitRoutine` for `Exit` and `haltRoutine` for `Halt` are its own. It also
+// sends the modifiers `local`, `global`, `field`, `published`, `static`, `abstract` and
+// `modification`, which have no style of their own, so that users can write rules for them.
+[
+  {
+    "token_type": "inactiveCode",
+    "style": ["ignored", "comment"]
+  },
+  {
+    "token_modifiers": ["deprecated"],
+    "strikethrough": true
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["readonly"],
+    "style": ["constant"]
+  },
+  {
+    "token_type": "property",
+    "token_modifiers": ["readonly"],
+    "style": ["constant"]
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["defaultLibrary"],
+    "style": ["variable.special", "variable.builtin"]
+  },
+  {
+    "token_type": "enumMember",
+    "style": ["type.enum.member", "type.enum", "variant", "constant"]
+  },
+  {
+    // Event properties such as `OnClick`, which would otherwise look like types.
+    "token_type": "event",
+    "style": ["property"]
+  },
+  {
+    "token_type": "type",
+    "token_modifiers": ["defaultLibrary"],
+    "style": ["type.builtin", "type"]
+  },
+  {
+    "token_type": "macro",
+    "style": ["preproc", "function.macro", "constant"]
+  },
+  {
+    // Unit names in `uses`, `requires` and `contains`.
+    "token_type": "usedUnit",
+    "style": ["keyword.control", "keyword"]
+  },
+  {
+    "token_type": "exitRoutine",
+    "style": ["keyword.control", "keyword"]
+  },
+  {
+    "token_type": "haltRoutine",
+    "style": ["error", "keyword.control", "keyword"]
+  }
+]

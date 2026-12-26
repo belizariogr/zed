@@ -1,0 +1,401 @@
+{
+  "begin … end": {
+    "prefix": "begin",
+    "body": [
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "begin … end"
+  },
+  "begin … end else begin … end": {
+    "prefix": "be",
+    "body": [
+      "begin",
+      "  $1",
+      "end",
+      "else",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "begin … end else begin … end"
+  },
+  "if … then": {
+    "prefix": "if",
+    "body": [
+      "if ${1:Condition} then",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "if … then"
+  },
+  "if … then with one statement": {
+    "prefix": "ifs",
+    "body": [
+      "if ${1:Condition} then",
+      "  $0"
+    ],
+    "description": "if … then with one statement"
+  },
+  "if … then … else": {
+    "prefix": "ife",
+    "body": [
+      "if ${1:Condition} then",
+      "begin",
+      "  $2",
+      "end",
+      "else",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "if … then … else"
+  },
+  "case … of": {
+    "prefix": "case",
+    "body": [
+      "case ${1:Expression} of",
+      "  ${2:Value}:",
+      "    $0",
+      "end;"
+    ],
+    "description": "case … of"
+  },
+  "case … of … else": {
+    "prefix": "casee",
+    "body": [
+      "case ${1:Expression} of",
+      "  ${2:Value}:",
+      "    $3",
+      "else",
+      "  $0",
+      "end;"
+    ],
+    "description": "case … of … else"
+  },
+  "for … to … do": {
+    "prefix": "for",
+    "body": [
+      "for ${1:Index} := ${2:First} to ${3:Last} do",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "for … to … do"
+  },
+  "for from 0 to Count - 1": {
+    "prefix": "fori",
+    "body": [
+      "for ${1:I} := 0 to ${2:Count} - 1 do",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "for from 0 to Count - 1"
+  },
+  "for … downto … do": {
+    "prefix": "ford",
+    "body": [
+      "for ${1:I} := ${2:Count} - 1 downto 0 do",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "for … downto … do"
+  },
+  "for … in … do": {
+    "prefix": "forin",
+    "body": [
+      "for ${1:Item} in ${2:Items} do",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "for … in … do"
+  },
+  "while … do": {
+    "prefix": "while",
+    "body": [
+      "while ${1:Condition} do",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "while … do"
+  },
+  "repeat … until": {
+    "prefix": "repeat",
+    "body": [
+      "repeat",
+      "  $0",
+      "until ${1:Condition};"
+    ],
+    "description": "repeat … until"
+  },
+  "with … do": {
+    "prefix": "with",
+    "body": [
+      "with ${1:Instance} do",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "with … do"
+  },
+  "try … finally": {
+    "prefix": "tryf",
+    "body": [
+      "try",
+      "  $0",
+      "finally",
+      "  ${1:Instance.Free;}",
+      "end;"
+    ],
+    "description": "try … finally"
+  },
+  "try … except": {
+    "prefix": "trye",
+    "body": [
+      "try",
+      "  $0",
+      "except",
+      "  on ${1:E}: ${2:Exception} do",
+      "    ${3:raise;}",
+      "end;"
+    ],
+    "description": "try … except"
+  },
+  "Create, try … finally, Free": {
+    "prefix": "trycf",
+    "body": [
+      "${1:Instance} := ${2:TObject}.Create;",
+      "try",
+      "  $0",
+      "finally",
+      "  ${1:Instance}.Free;",
+      "end;"
+    ],
+    "description": "Create, try … finally, Free"
+  },
+  "procedure with a body": {
+    "prefix": "procedure",
+    "body": [
+      "procedure ${1:Name}(${2});",
+      "begin",
+      "  $0",
+      "end;"
+    ],
+    "description": "procedure with a body"
+  },
+  "function with a body": {
+    "prefix": "function",
+    "body": [
+      "function ${1:Name}(${2}): ${3:Integer};",
+      "begin",
+      "  Result := ${0};",
+      "end;"
+    ],
+    "description": "function with a body"
+  },
+  "Body of a constructor": {
+    "prefix": "constructor",
+    "body": [
+      "constructor ${1:TMyClass}.${2:Create};",
+      "begin",
+      "  inherited ${2:Create};",
+      "  $0",
+      "end;"
+    ],
+    "description": "Body of a constructor"
+  },
+  "Body of a destructor": {
+    "prefix": "destructor",
+    "body": [
+      "destructor ${1:TMyClass}.Destroy;",
+      "begin",
+      "  $0",
+      "  inherited Destroy;",
+      "end;"
+    ],
+    "description": "Body of a destructor"
+  },
+  "Class type": {
+    "prefix": "class",
+    "body": [
+      "class(${1:TObject})",
+      "  $0",
+      "end;"
+    ],
+    "description": "Class type"
+  },
+  "Class declaration with constructor and destructor": {
+    "prefix": "classc",
+    "body": [
+      "${1:TMyClass} = class(${2:TObject})",
+      "private",
+      "  $0",
+      "public",
+      "  constructor Create;",
+      "  destructor Destroy; override;",
+      "end;"
+    ],
+    "description": "Class declaration with constructor and destructor"
+  },
+  "Record type": {
+    "prefix": "record",
+    "body": [
+      "record",
+      "  $0",
+      "end;"
+    ],
+    "description": "Record type"
+  },
+  "Interface type with GUID": {
+    "prefix": "intf",
+    "body": [
+      "interface(${1:IInterface})",
+      "  ['{${2:00000000-0000-0000-0000-000000000000}}']",
+      "  $0",
+      "end;"
+    ],
+    "description": "Interface type with GUID"
+  },
+  "Property with fields": {
+    "prefix": "property",
+    "body": "property ${1:Name}: ${2:Integer} read F${1:Name} write F${1:Name};",
+    "description": "Property with fields"
+  },
+  "Property with getter and setter": {
+    "prefix": "propertyg",
+    "body": "property ${1:Name}: ${2:Integer} read Get${1:Name} write Set${1:Name};",
+    "description": "Property with getter and setter"
+  },
+  "uses clause": {
+    "prefix": "uses",
+    "body": [
+      "uses",
+      "  ${1:SysUtils};"
+    ],
+    "description": "uses clause"
+  },
+  "Unit for Free Pascal": {
+    "prefix": "unit",
+    "body": [
+      "unit ${1:UnitName};",
+      "",
+      "{\\$mode objfpc}{\\$H+}",
+      "",
+      "interface",
+      "",
+      "uses",
+      "  ${2:Classes, SysUtils};",
+      "",
+      "$0",
+      "",
+      "implementation",
+      "",
+      "end."
+    ],
+    "description": "Unit for Free Pascal"
+  },
+  "Unit for Delphi": {
+    "prefix": "unitd",
+    "body": [
+      "unit ${1:UnitName};",
+      "",
+      "interface",
+      "",
+      "uses",
+      "  ${2:System.Classes, System.SysUtils};",
+      "",
+      "$0",
+      "",
+      "implementation",
+      "",
+      "end."
+    ],
+    "description": "Unit for Delphi"
+  },
+  "Program for Free Pascal": {
+    "prefix": "program",
+    "body": [
+      "program ${1:ProgramName};",
+      "",
+      "{\\$mode objfpc}{\\$H+}",
+      "",
+      "uses",
+      "  ${2:Classes, SysUtils};",
+      "",
+      "begin",
+      "  $0",
+      "end."
+    ],
+    "description": "Program for Free Pascal"
+  },
+  "Region which can be folded": {
+    "prefix": "region",
+    "body": [
+      "{\\$REGION '${1:Name}'}",
+      "$0",
+      "{\\$ENDREGION}"
+    ],
+    "description": "Region which can be folded"
+  },
+  "Conditional compilation": {
+    "prefix": "ifdef",
+    "body": [
+      "{\\$IFDEF ${1:FPC}}",
+      "$0",
+      "{\\$ENDIF}"
+    ],
+    "description": "Conditional compilation"
+  },
+  "Conditional compilation with an alternative": {
+    "prefix": "ifdefe",
+    "body": [
+      "{\\$IFDEF ${1:FPC}}",
+      "$2",
+      "{\\$ELSE}",
+      "$0",
+      "{\\$ENDIF}"
+    ],
+    "description": "Conditional compilation with an alternative"
+  },
+  "Write a line": {
+    "prefix": "writeln",
+    "body": "WriteLn(${1:''});",
+    "description": "Write a line"
+  },
+  "Read a line": {
+    "prefix": "readln",
+    "body": "ReadLn($1);",
+    "description": "Read a line"
+  },
+  "IntToStr": {
+    "prefix": "is",
+    "body": "IntToStr($1)",
+    "description": "IntToStr"
+  },
+  "StrToInt": {
+    "prefix": "si",
+    "body": "StrToInt($1)",
+    "description": "StrToInt"
+  },
+  "StrToIntDef": {
+    "prefix": "sid",
+    "body": "StrToIntDef($1, ${2:0})",
+    "description": "StrToIntDef"
+  },
+  "Format": {
+    "prefix": "fmt",
+    "body": "Format('${1:%s}', [$2])",
+    "description": "Format"
+  },
+  "raise Exception": {
+    "prefix": "raise",
+    "body": "raise ${1:Exception}.Create('${2:Message}');",
+    "description": "raise Exception"
+  }
+}

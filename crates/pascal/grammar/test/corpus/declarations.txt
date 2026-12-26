@@ -1,0 +1,427 @@
+================================================================================
+Types
+================================================================================
+
+type
+  TColor = (Red, Green = 2);
+  TColors = set of TColor;
+  TIndex = 0..9;
+  PFoo = ^TFoo;
+  TEvent = procedure(Sender: TObject) of object;
+  TClass = class of TFoo;
+  TName = string[20];
+  TMatrix = array[0..3, TIndex] of Double;
+  TAlias = type Integer;
+  TPoint = packed record
+    X, Y: Integer;
+    case Boolean of
+      True: (Z: Integer);
+  end;
+
+--------------------------------------------------------------------------------
+
+(root
+  (declTypes
+    (kType)
+    (declType
+      (identifier)
+      (kEq)
+      (declEnum
+        (declEnumValue
+          (identifier))
+        (declEnumValue
+          (identifier)
+          (kEq)
+          (literalNumber))))
+    (declType
+      (identifier)
+      (kEq)
+      (declSet
+        (kSet)
+        (kOf)
+        (typeref
+          (identifier))))
+    (declType
+      (identifier)
+      (kEq)
+      (range
+        (literalNumber)
+        (kRange)
+        (literalNumber)))
+    (declType
+      (identifier)
+      (kEq)
+      (typeref
+        (typerefPtr
+          (kHat)
+          (typeref
+            (identifier)))))
+    (declType
+      (identifier)
+      (kEq)
+      (declProcRef
+        (kProcedure)
+        (declArgs
+          (declArg
+            (identifier)
+            (typeref
+              (identifier))))
+        (kOf)
+        (kObject)))
+    (declType
+      (identifier)
+      (kEq)
+      (declMetaClass
+        (kClass)
+        (kOf)
+        (typeref
+          (identifier))))
+    (declType
+      (identifier)
+      (kEq)
+      (declString
+        (kString)
+        (literalNumber)))
+    (declType
+      (identifier)
+      (kEq)
+      (declArray
+        (kArray)
+        (range
+          (literalNumber)
+          (kRange)
+          (literalNumber))
+        (identifier)
+        (kOf)
+        (typeref
+          (identifier))))
+    (declType
+      (identifier)
+      (kEq)
+      (kType)
+      (typeref
+        (identifier)))
+    (declType
+      (identifier)
+      (kEq)
+      (declClass
+        (kPacked)
+        (kRecord)
+        (declField
+          (identifier)
+          (identifier)
+          (typeref
+            (identifier)))
+        (declVariant
+          (kCase)
+          (typeref
+            (identifier))
+          (kOf)
+          (declVariantClause
+            (caseLabel
+              (kTrue))
+            (declField
+              (identifier)
+              (typeref
+                (identifier)))))
+        (kEnd)))))
+
+================================================================================
+Classes
+================================================================================
+
+type
+  TFoo<T: class> = class(TBase, IFoo)
+  strict private
+    FName: string;
+  public const
+    Max = 10;
+  public
+    constructor Create; override;
+    class function Make: TFoo; static;
+    property Name: string read FName write SetName; default;
+  end;
+  IFoo = interface
+    ['{4D3BE6E5-2F2C-4C5B-9F8E-1B1C2D3E4F50}']
+    procedure Run;
+  end;
+  TFooHelper = class helper for TFoo
+  end;
+
+--------------------------------------------------------------------------------
+
+(root
+  (declTypes
+    (kType)
+    (declType
+      (genericTpl
+        (identifier)
+        (kLt)
+        (genericArgs
+          (genericArg
+            (identifier)
+            (kClass)))
+        (kGt))
+      (kEq)
+      (declClass
+        (kClass)
+        (typeref
+          (identifier))
+        (typeref
+          (identifier))
+        (declSection
+          (visibility
+            (kStrict)
+            (kPrivate))
+          (declField
+            (identifier)
+            (typeref
+              (kString))))
+        (declSection
+          (visibility
+            (kPublic))
+          (declConsts
+            (kConst)
+            (declConst
+              (identifier)
+              (kEq)
+              (literalNumber))))
+        (declSection
+          (visibility
+            (kPublic))
+          (declProc
+            (kConstructor)
+            (identifier)
+            (procAttribute
+              (identifier)))
+          (declProc
+            (kClass)
+            (kFunction)
+            (identifier)
+            (typeref
+              (identifier))
+            (procAttribute
+              (identifier)))
+          (declProp
+            (kProperty)
+            (identifier)
+            (typeref
+              (kString))
+            (kRead)
+            (identifier)
+            (kWrite)
+            (identifier)
+            (procAttribute
+              (kDefault))))
+        (kEnd)))
+    (declType
+      (identifier)
+      (kEq)
+      (declIntf
+        (kInterface)
+        (guid
+          (literalString))
+        (declProc
+          (kProcedure)
+          (identifier))
+        (kEnd)))
+    (declType
+      (identifier)
+      (kEq)
+      (declHelper
+        (kClass)
+        (kHelper)
+        (kFor)
+        (typeref
+          (identifier))
+        (kEnd)))))
+
+================================================================================
+Routines
+================================================================================
+
+unit Foo;
+interface
+function Bar(const A: string; var B; C: Integer = 1): Boolean; stdcall;
+implementation
+function Bar(const A: string; var B; C: Integer): Boolean;
+
+  procedure Nested;
+  begin
+  end;
+
+begin
+  Result := True;
+end;
+procedure Ext; external 'lib' name 'ext';
+procedure Fwd; forward;
+class operator TFoo.+(A, B: TFoo): TFoo;
+begin
+end;
+end.
+
+--------------------------------------------------------------------------------
+
+(root
+  (unit
+    (kUnit)
+    (moduleName
+      (identifier))
+    (interface
+      (kInterface)
+      (declProc
+        (kFunction)
+        (identifier)
+        (declArgs
+          (declArg
+            (kConst)
+            (identifier)
+            (typeref
+              (kString)))
+          (declArg
+            (kVar)
+            (identifier))
+          (declArg
+            (identifier)
+            (typeref
+              (identifier))
+            (kEq)
+            (literalNumber)))
+        (typeref
+          (identifier))
+        (procAttribute
+          (kCallingConvention))))
+    (implementation
+      (kImplementation)
+      (defProc
+        (declProc
+          (kFunction)
+          (identifier)
+          (declArgs
+            (declArg
+              (kConst)
+              (identifier)
+              (typeref
+                (kString)))
+            (declArg
+              (kVar)
+              (identifier))
+            (declArg
+              (identifier)
+              (typeref
+                (identifier))))
+          (typeref
+            (identifier)))
+        (defProc
+          (declProc
+            (kProcedure)
+            (identifier))
+          (block
+            (kBegin)
+            (kEnd)))
+        (block
+          (kBegin)
+          (assignment
+            (identifier)
+            (kAssign)
+            (kTrue))
+          (kEnd)))
+      (declProc
+        (kProcedure)
+        (identifier)
+        (procExternal
+          (kExternal)
+          (literalString)
+          (kName)
+          (literalString)))
+      (declProc
+        (kProcedure)
+        (identifier)
+        (kForward))
+      (defProc
+        (declProc
+          (kClass)
+          (kOperator)
+          (genericDot
+            (identifier)
+            (kDot)
+            (operatorName
+              (kAdd)))
+          (declArgs
+            (declArg
+              (identifier)
+              (identifier)
+              (typeref
+                (identifier))))
+          (typeref
+            (identifier)))
+        (block
+          (kBegin)
+          (kEnd))))
+    (kEnd)
+    (kEndDot)))
+
+================================================================================
+Constants and variables
+================================================================================
+
+const
+  Origin: TPoint = (X: 0; Y: 0);
+  Names: array[0..1] of string = ('a', #13#10);
+  Hex = $FF;
+var
+  A, B: Integer;
+  C: procedure; cdecl = nil;
+
+--------------------------------------------------------------------------------
+
+(root
+  (declConsts
+    (kConst)
+    (declConst
+      (identifier)
+      (typeref
+        (identifier))
+      (kEq)
+      (recInitializer
+        (recInitializerField
+          (identifier)
+          (literalNumber))
+        (recInitializerField
+          (identifier)
+          (literalNumber))))
+    (declConst
+      (identifier)
+      (declArray
+        (kArray)
+        (range
+          (literalNumber)
+          (kRange)
+          (literalNumber))
+        (kOf)
+        (typeref
+          (kString)))
+      (kEq)
+      (arrInitializer
+        (literalString)
+        (literalString
+          (literalChar)
+          (literalChar))))
+    (declConst
+      (identifier)
+      (kEq)
+      (literalNumber)))
+  (declVars
+    (kVar)
+    (declVar
+      (identifier)
+      (identifier)
+      (typeref
+        (identifier)))
+    (declVar
+      (identifier)
+      (declProcRef
+        (kProcedure))
+      (kCallingConvention)
+      (kEq)
+      (kNil))))

@@ -16,8 +16,8 @@ use gpui::{App, Font, HighlightStyle, Pixels, Refineable, ScrollDelta, px};
 use gpui_util::ResultExt;
 use theme::{
     AccentColors, Appearance, AppearanceContent, DEFAULT_DARK_THEME, DEFAULT_ICON_THEME_NAME,
-    GlobalTheme, LoadThemes, PlayerColor, PlayerColors, StatusColors, SyntaxTheme,
-    SystemAppearance, SystemColors, Theme, ThemeColors, ThemeFamily, ThemeRegistry,
+    GlobalTheme, LoadThemes, PlayerColor, PlayerColors, StatusColors, StatusColorsRefinement,
+    SyntaxTheme, SystemAppearance, SystemColors, Theme, ThemeColors, ThemeFamily, ThemeRegistry,
     ThemeSettingsProvider, ThemeStyles, default_color_scales, try_parse_color,
 };
 
@@ -290,6 +290,16 @@ pub fn refine_theme_family(theme_family_content: ThemeFamilyContent) -> ThemeFam
     }
 }
 
+/// Colors of the theme which highlight queries can use under the same name although they are not part of
+/// its syntax styles. In Pascal, compiler directives are `ignored` and `Halt` is `error`.
+pub(crate) fn status_syntax_styles(
+    status: &StatusColorsRefinement,
+) -> impl Iterator<Item = (String, HighlightStyle)> + use<> {
+    [("ignored", status.ignored), ("error", status.error)]
+        .into_iter()
+        .filter_map(|(name, color)| Some((name.to_string(), HighlightStyle::color(color?))))
+}
+
 /// Refines a [`ThemeContent`] into a [`Theme`].
 pub fn refine_theme(theme: &ThemeContent) -> Theme {
     let appearance = match theme.appearance {
@@ -347,7 +357,13 @@ pub fn refine_theme(theme: &ThemeContent) -> Theme {
             },
         )
     });
-    let syntax_theme = Arc::new(SyntaxTheme::new(syntax_highlights));
+    let status_highlights = status_syntax_styles(&StatusColorsRefinement {
+        ignored: Some(refined_status_colors.ignored),
+        error: Some(refined_status_colors.error),
+        ..Default::default()
+    })
+    .filter(|(name, _)| !theme.style.syntax.contains_key(name));
+    let syntax_theme = Arc::new(SyntaxTheme::new(syntax_highlights.chain(status_highlights)));
 
     let window_background_appearance = theme
         .style

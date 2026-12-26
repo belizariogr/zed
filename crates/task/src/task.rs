@@ -428,6 +428,7 @@ impl EnvVariableReplacer {
         Self::new(HashMap::from_iter(
             [
                 ("workspaceFolder", VariableName::WorktreeRoot),
+                ("workspaceRoot", VariableName::WorktreeRoot),
                 ("fileWorkspaceFolder", VariableName::WorktreeRoot),
                 ("file", VariableName::File),
                 ("relativeFile", VariableName::RelativeFile),
