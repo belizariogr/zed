@@ -69,16 +69,18 @@ impl ProjectSelector {
             workspace,
             project,
             buffer,
-            candidates: choices
-                .iter()
-                .enumerate()
-                .map(|(index, choice)| {
-                    StringMatchCandidate::new(
-                        index,
-                        &format!("{}{}", choice.label, choice.description),
-                    )
-                })
-                .collect(),
+            candidates: Arc::new(
+                choices
+                    .iter()
+                    .enumerate()
+                    .map(|(index, choice)| {
+                        StringMatchCandidate::new(
+                            index,
+                            &format!("{}{}", choice.label, choice.description),
+                        )
+                    })
+                    .collect(),
+            ),
             matches: unfiltered(choices.len()),
             choices,
             selected_index,
@@ -185,7 +187,7 @@ pub(crate) struct ProjectSelectorDelegate {
     project: Entity<Project>,
     buffer: Entity<Buffer>,
     pub(crate) choices: Arc<[Choice]>,
-    candidates: Arc<[StringMatchCandidate]>,
+    candidates: Arc<Vec<StringMatchCandidate>>,
     pub(crate) matches: Vec<StringMatch>,
     selected_index: usize,
 }
@@ -239,12 +241,12 @@ impl PickerDelegate for ProjectSelectorDelegate {
         let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |picker, cx| {
             let matches = match_strings(
-                &candidates,
+                candidates,
                 &query,
                 false,
                 true,
                 100,
-                &Default::default(),
+                Default::default(),
                 executor,
             )
             .await;
