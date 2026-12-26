@@ -24,9 +24,9 @@ use crate::{
 /// More implementations than anybody can read slow the editor down.
 const MAX_IMPLEMENTATIONS: usize = 500;
 
-/// Where the identifier at the position is declared. On the declaration of a method this is its
-/// body, and in the header of a body its declaration, because editors ignore an answer that points to
-/// the position itself.
+/// Where the identifier at the position is declared, or for a routine its body, which is what the
+/// user wants to read. In the header of a body this is the declaration, because editors ignore an
+/// answer that points to the position itself.
 pub fn definition(
     workspace: &Workspace,
     position: &TextDocumentPositionParams,
@@ -67,6 +67,11 @@ pub fn definition(
             };
             places.target(semantics, related.unwrap_or(declaration))
         }
+        Definition::Declaration(declaration) if named.access != Access::Implementation => places
+            .target(
+                semantics,
+                semantics.body_of(declaration).unwrap_or(declaration),
+            ),
         definition => target_of(semantics, &mut places, definition),
     };
     Ok(link(&cursor, &named, target).into_iter().collect())
@@ -824,7 +829,7 @@ mod tests {
                  \x20 Dog: TDog;\n\
                  begin\n\
                  \x20 Dog := TDog.«call Create»Create('Rex');\n\
-                 \x20 «qualified unit»Animals.Feed(@Dog);\n\
+                 \x20 «qualified unit»Animals.«call Feed»Feed(@Dog);\n\
                  \x20 «Dog»Dog.«Title»Title := '';\n\
                  {$IFDEF «ifdef»FAST}\n\
                  {$ELSE}\n\
@@ -850,14 +855,15 @@ mod tests {
         check("use parameter", "body parameter");
         check("assign FName", "FName");
         check("read FName", "FName");
-        check("getter", "GetName");
+        check("getter", "GetName body");
         check("ancestor TAnimal", "TAnimal");
         check("forward TAnimal", "TAnimal");
         check("qualifier TDog", "TDog");
         check("use animals", "unit animals");
         check("qualified unit", "unit animals");
         check("in", "unit other");
-        check("call Create", "Create");
+        check("call Create", "Create body");
+        check("call Feed", "Feed body");
         check("Dog", "zoo.pas:11:3");
         check("Title", "redeclared");
     }
@@ -883,8 +889,8 @@ mod tests {
     fn overloads_self_and_result() {
         let fixture = animals();
         let check = |from, expected| check(&fixture, definition, from, &[expected]);
-        check("string argument", "Eat string");
-        check("call integer", "Eat");
+        check("string argument", "Eat string body");
+        check("call integer", "Eat body");
         check("Self", "TAnimal");
         check("Result", "GetName body");
     }
@@ -899,13 +905,15 @@ mod tests {
     #[test]
     fn inactive_code() {
         let fixture = animals();
-        check(&fixture, definition, "inactive", &["TDog.Speak"]);
+        check(&fixture, definition, "inactive", &["TDog.Speak body"]);
     }
 
     #[test]
     fn other_requests() {
         let fixture = animals();
         check(&fixture, declaration, "Feed body", &["Feed"]);
+        check(&fixture, declaration, "call Feed", &["Feed"]);
+        check(&fixture, declaration, "call Create", &["Create"]);
         check(&fixture, declaration, "Food body", &["parameter Food"]);
         check(&fixture, type_definition, "Dog", &["TDog"]);
         check(&fixture, type_definition, "use Animal", &["TAnimal"]);

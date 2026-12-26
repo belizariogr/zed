@@ -410,6 +410,22 @@ fn test_pairs_in_strings_and_comments(cx: &mut App) {
 /// The text with the captures of the highlights query as `text:capture`, where names that apply to
 /// punctuation, operators and keywords are left out.
 fn highlights(text: &str, cx: &mut App) -> String {
+    highlight_captures(text, cx)
+        .into_iter()
+        .map(|(text, name)| {
+            match name.filter(|name| {
+                !["keyword", "operator", "punctuation"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+            }) {
+                Some(name) => format!("{text}:{name}"),
+                None => text,
+            }
+        })
+        .collect()
+}
+
+fn highlight_captures(text: &str, cx: &mut App) -> Vec<(String, Option<String>)> {
     let language = pascal();
     let query = load_queries().highlights.unwrap();
     let capture_names = regex::Regex::new(r"@([a-z._]+)").unwrap();
@@ -425,7 +441,7 @@ fn highlights(text: &str, cx: &mut App) -> String {
 
     let buffer = buffer(text, language, cx);
     let snapshot = buffer.read(cx).snapshot();
-    let mut runs = Vec::<(String, Option<&str>)>::new();
+    let mut runs = Vec::<(String, Option<String>)>::new();
     for chunk in snapshot.chunks(
         0..snapshot.len(),
         LanguageAwareStyling {
@@ -436,22 +452,13 @@ fn highlights(text: &str, cx: &mut App) -> String {
         let name = chunk
             .syntax_highlight_id
             .and_then(|id| theme.get_capture_name(id))
-            .filter(|name| {
-                !["keyword", "operator", "punctuation"]
-                    .iter()
-                    .any(|prefix| name.starts_with(prefix))
-            });
+            .map(str::to_string);
         match runs.last_mut() {
             Some((text, last_name)) if *last_name == name => text.push_str(chunk.text),
             _ => runs.push((chunk.text.to_string(), name)),
         }
     }
-    runs.into_iter()
-        .map(|(text, name)| match name {
-            Some(name) => format!("{text}:{name}"),
-            None => text,
-        })
-        .collect()
+    runs
 }
 
 #[gpui::test]
@@ -506,9 +513,9 @@ fn test_highlights(cx: &mut App) {
         end."};
     let expected = indoc! {"
         unit Foo:namespace.Bar:namespace;
-        {$mode objfpc}{$H+}:preproc
+        {$mode objfpc}{$H+}:ignored
         interface
-        uses SysUtils:namespace, Classes:namespace in 'x.pas':string;
+        uses SysUtils, Classes in 'x.pas':string;
         type
           TColor:type = (Red:constant, Green:constant = 2:number);
           generic TList:type<T:type: class> = class(TBase:type, IFoo:type)
@@ -537,7 +544,7 @@ fn test_highlights(cx: &mut App) {
           inherited Create:function.method;
           Self:variable.special.FName:property := TBar:type(Sender:variable).Name:property + IntToStr:function(Length:function.builtin(A:variable)) + SOME_CONST:constant;
           Result:variable.special := TList:type<Integer:type.builtin>.Create:function.method(nil:constant.builtin);
-          if not Assigned:function.builtin(X:variable) and (Y:variable in [1:number..2:number]) then Exit:function.builtin(True:boolean) else Run:function;
+          if not Assigned:function.builtin(X:variable) and (Y:variable in [1:number..2:number]) then Exit(True:boolean) else Run:function;
           Foo:variable.Bar:property.Baz:function.method;
           Name:variable.Text:property := Default:function.builtin(Double:type.builtin);
           Caption:variable := Format:function('%d':string, [Integer:type.builtin(X:variable)]);
@@ -546,12 +553,121 @@ fn test_highlights(cx: &mut App) {
           asm mov:variable eax:variable, 1:number end;
           P:variable^.Next:property := @Foo:variable;
         end;
-        {$IFDEF FOO}:preproc
-        {$ELSE}:preproc
+        {$IFDEF FOO}:ignored
+        {$ELSE}:ignored
         procedure Bar:function(X:variable.parameter: Integer:type.builtin); begin end;
-        {$ENDIF}:preproc
+        {$ENDIF}:ignored
         end."};
     assert_eq!(highlights(text, cx), expected);
+}
+
+#[gpui::test]
+fn test_exit_and_halt_stand_out(cx: &mut App) {
+    init(cx);
+    let text = indoc! {"
+        program Foo;
+        procedure Exit; begin end;
+        begin
+          Exit;
+          if X then exit else HALT;
+          if X then Halt(1);
+          while X do begin EXIT(Y) end;
+          case X of 1: Exit; else Halt end;
+          repeat Halt until Exit;
+          Thread.Exit;
+          Thread.Halt(1);
+          Exit := Halt;
+          Exits;
+          Break;
+          Exit
+        end."};
+    let captures = highlight_captures(text, cx);
+    let found = captures
+        .iter()
+        .filter(|(name, _)| ["exit", "halt"].contains(&name.to_lowercase().as_str()))
+        .filter_map(|(name, capture)| match capture.as_deref()? {
+            "keyword.control" => Some(format!("{name}: control")),
+            "error" => Some(format!("{name}: error")),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        [
+            "Exit: control",
+            "exit: control",
+            "HALT: error",
+            "Halt: error",
+            "EXIT: control",
+            "Exit: control",
+            "Halt: error",
+            "Halt: error",
+            "Exit: control"
+        ]
+    );
+}
+
+#[gpui::test]
+fn test_imports_and_try_end_are_control_keywords(cx: &mut App) {
+    init(cx);
+    let text = indoc! {"
+        unit Foo;
+        interface
+        uses SysUtils, MissingUnit, System.Classes;
+        implementation
+        uses HiddenMissing;
+        procedure Run;
+        begin
+          try
+            Run;
+          except
+            Run;
+          end;
+          try
+            Run;
+          finally
+            Run;
+          end;
+          begin
+            Run;
+          end;
+        end;
+        end."};
+    let captures = highlight_captures(text, cx);
+    for name in [
+        "SysUtils",
+        "MissingUnit",
+        "System",
+        "Classes",
+        "HiddenMissing",
+        "try",
+        "except",
+        "finally",
+    ] {
+        assert!(
+            captures.iter().any(
+                |(text, capture)| text == name && capture.as_deref() == Some("keyword.control")
+            ),
+            "{name} should be keyword.control, got {captures:?}"
+        );
+    }
+    let try_ends = captures
+        .iter()
+        .filter(|(text, capture)| text == "end" && capture.as_deref() == Some("keyword.control"))
+        .count();
+    assert_eq!(try_ends, 2, "only the ends of except/finally: {captures:?}");
+    assert!(
+        captures
+            .iter()
+            .any(|(text, capture)| text == "end" && capture.as_deref() == Some("keyword")),
+        "begin/end stays keyword: {captures:?}"
+    );
+    assert!(
+        captures
+            .iter()
+            .any(|(text, capture)| text == "Foo" && capture.as_deref() == Some("namespace")),
+        "the unit declaration stays a namespace: {captures:?}"
+    );
 }
 
 #[gpui::test]

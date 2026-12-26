@@ -164,6 +164,57 @@ mod tests {
         assert_eq!(settings.tab_size.get(), 2);
         assert!(settings.semantic_tokens.enabled());
         assert_eq!(settings.format_on_save, FormatOnSave::Off);
-        assert!(!load_semantic_token_rules().unwrap().rules.is_empty());
+    }
+
+    #[test]
+    fn test_semantic_token_rules_match_the_server() {
+        let legend = pascal_language_server::features::semantic_tokens::legend();
+        let rules = load_semantic_token_rules().unwrap().rules;
+        for rule in &rules {
+            assert!(
+                rule.token_type.as_ref().is_none_or(|token_type| {
+                    legend
+                        .token_types
+                        .iter()
+                        .any(|known| known.as_str() == token_type)
+                }),
+                "the server has no such type: {rule:?}"
+            );
+            for modifier in &rule.token_modifiers {
+                assert!(
+                    legend
+                        .token_modifiers
+                        .iter()
+                        .any(|known| known.as_str() == modifier),
+                    "the server has no such modifier: {rule:?}"
+                );
+            }
+        }
+
+        // The first matching rule decides.
+        let style = |token_type: &str, modifiers: &[&str]| {
+            rules
+                .iter()
+                .find(|rule| {
+                    rule.token_type
+                        .as_deref()
+                        .is_none_or(|expected| expected == token_type)
+                        && rule
+                            .token_modifiers
+                            .iter()
+                            .all(|modifier| modifiers.contains(&modifier.as_str()))
+                        && !rule.style.is_empty()
+                })
+                .and_then(|rule| rule.style.first())
+                .map(String::as_str)
+        };
+        assert_eq!(style("macro", &[]), Some("preproc"));
+        assert_eq!(style("inactiveCode", &["inactive"]), Some("ignored"));
+        assert_eq!(style("usedUnit", &[]), Some("keyword.control"));
+        assert_eq!(
+            style("exitRoutine", &["defaultLibrary"]),
+            Some("keyword.control")
+        );
+        assert_eq!(style("haltRoutine", &["defaultLibrary"]), Some("error"));
     }
 }

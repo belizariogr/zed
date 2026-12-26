@@ -1051,7 +1051,12 @@ impl<'a> Preprocessor<'a> {
     }
 
     fn push_inactive_range(&mut self, file: FileIndex, start: usize, end: usize) {
-        if start < end {
+        // The text of a macro has no place in a file.
+        let is_in_macro = self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.macro_site.is_some());
+        if start < end && !is_in_macro {
             self.inactive_ranges.push(file_range(file, start, end));
         }
     }
@@ -2254,6 +2259,13 @@ mod tests {
             .into_iter()
             .map(|error| error.message)
             .collect()
+    }
+
+    #[test]
+    fn macros_have_no_inactive_ranges() {
+        let text = "{$macro on}{$define Head := {$ifdef bar}a{$else}b{$endif}} Head";
+        let (_, stream) = run_with(text, &options(CompilerMode::ObjFpc), &Files::default());
+        assert_eq!(stream.inactive_ranges, []);
     }
 
     #[test]

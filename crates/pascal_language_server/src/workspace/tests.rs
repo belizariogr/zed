@@ -15,6 +15,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     project::{
+        files::path_key,
         projects::ProjectChoice,
         settings::{ServerSettings, SystemEnvironment},
     },
@@ -987,8 +988,8 @@ fn disk_changes_are_found_without_notifications() -> Result<()> {
     assert_eq!(
         outdated,
         [
-            (fixture.path("a.pas"), FileChange::Changed),
-            (fixture.path("b.pas"), FileChange::Changed)
+            (path_key(&fixture.path("a.pas")), FileChange::Changed),
+            (path_key(&fixture.path("b.pas")), FileChange::Changed)
         ]
     );
     workspace.files_changed(&outdated);

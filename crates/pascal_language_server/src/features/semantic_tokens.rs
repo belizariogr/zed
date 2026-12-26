@@ -13,7 +13,7 @@ use crate::{
             DeclarationKind, ParameterModifier, ProcedureKind, StructureKind, VariableKind,
             Visibility,
         },
-        token::{FileRange, TokenKind, TokenSpan},
+        token::{FileRange, TokenIndex, TokenKind, TokenSpan},
     },
     workspace::{UnitKey, Workspace},
 };
@@ -36,8 +36,11 @@ pub const TOKEN_TYPES: &[SemanticTokenType] = &[
     SemanticTokenType::METHOD,
     SemanticTokenType::MACRO,
     SemanticTokenType::new("label"),
-    SemanticTokenType::KEYWORD,
-    SemanticTokenType::COMMENT,
+    // The editor would mix its own rules for keywords, comments and functions into these.
+    SemanticTokenType::new("usedUnit"),
+    SemanticTokenType::new("inactiveCode"),
+    SemanticTokenType::new("exitRoutine"),
+    SemanticTokenType::new("haltRoutine"),
 ];
 
 const TYPE_NAMESPACE: u32 = 0;
@@ -56,7 +59,10 @@ const TYPE_FUNCTION: u32 = 12;
 const TYPE_METHOD: u32 = 13;
 const TYPE_MACRO: u32 = 14;
 const TYPE_LABEL: u32 = 15;
-const TYPE_COMMENT: u32 = 17;
+const TYPE_USED_UNIT: u32 = 16;
+const TYPE_INACTIVE_CODE: u32 = 17;
+const TYPE_EXIT_ROUTINE: u32 = 18;
+const TYPE_HALT_ROUTINE: u32 = 19;
 
 /// The bit `1 << index` of [`HighlightedToken::modifiers`] stands for an entry. The editor has rules for
 /// them in `crates/pascal/languages/pascal/semantic_token_rules.json`.
@@ -123,6 +129,7 @@ pub fn semantic_tokens(
     let semantics = Semantics::new(workspace);
     let tree = &*view.parsed;
     let mut output = Vec::new();
+    let used_units = used_unit_tokens(tree);
 
     for part in semantics.parts(view.unit) {
         workspace.check_cancelled()?;
@@ -133,6 +140,9 @@ pub fn semantic_tokens(
         }
         let resolution = semantics.resolution(view.unit, part)?;
         for &(token_index, reference) in &resolution.references {
+            if used_units.binary_search(&token_index).is_ok() {
+                continue;
+            }
             let Some(token) = tree.token(token_index) else {
                 continue;
             };
@@ -150,15 +160,41 @@ pub fn semantic_tokens(
             let (token_type, modifiers) = if token.from_macro {
                 (TYPE_MACRO, 0)
             } else {
-                classify(
+                let (token_type, modifiers) = classify(
                     &semantics,
                     view.unit,
                     reference.definition,
                     reference.access,
-                )
+                );
+                // Not the methods and routines of others with these names.
+                let is_of_system =
+                    token_type == TYPE_FUNCTION && modifiers & MOD_DEFAULT_LIBRARY != 0;
+                if is_of_system && token.name == "exit" {
+                    (TYPE_EXIT_ROUTINE, modifiers)
+                } else if is_of_system && token.name == "halt" {
+                    (TYPE_HALT_ROUTINE, modifiers)
+                } else {
+                    (token_type, modifiers)
+                }
             };
             push_range(&view, token.range(), token_type, modifiers, &mut output);
         }
+    }
+
+    for token_index in used_units {
+        workspace.check_cancelled()?;
+        let Some(token) = tree.token(token_index) else {
+            continue;
+        };
+        if token.file != view.file || token.start >= token.end {
+            continue;
+        }
+        if let Some(ref wanted) = byte_range
+            && (token.end <= wanted.start || token.start >= wanted.end)
+        {
+            continue;
+        }
+        push_range(&view, token.range(), TYPE_USED_UNIT, 0, &mut output);
     }
 
     for &inactive in &tree.inactive_ranges {
@@ -174,7 +210,7 @@ pub fn semantic_tokens(
             &view,
             inactive,
             byte_range.as_ref(),
-            TYPE_COMMENT,
+            TYPE_INACTIVE_CODE,
             MOD_INACTIVE,
             &mut output,
         );
@@ -193,6 +229,20 @@ pub fn semantic_tokens(
         deduped.push(token);
     }
     Ok(deduped)
+}
+
+/// In the order of the source.
+fn used_unit_tokens(tree: &ParsedUnit) -> Vec<TokenIndex> {
+    let mut tokens = Vec::new();
+    for section in tree.interface.iter().chain(tree.implementation.iter()) {
+        for clause in &section.uses {
+            for used in &clause.units {
+                tokens.extend(used.name.parts.iter().copied());
+            }
+        }
+    }
+    tokens.sort_unstable();
+    tokens
 }
 
 fn part_overlaps(view: &FileView, part: Part, wanted: &std::ops::Range<u32>) -> bool {
@@ -595,10 +645,186 @@ end.
             "expected write modification token"
         );
         assert!(
-            tokens.iter().any(
-                |token| token.token_type == TYPE_COMMENT && token.modifiers & MOD_INACTIVE != 0
-            ),
+            tokens
+                .iter()
+                .any(|token| token.token_type == TYPE_INACTIVE_CODE
+                    && token.modifiers & MOD_INACTIVE != 0),
             "expected inactive code token"
         );
+    }
+
+    #[test]
+    fn directives_have_no_tokens_but_what_they_switch_off_has() {
+        let source = "\
+unit Demo;
+interface
+{$DEFINE Mine}
+{$IFDEF Mine}
+const A = 1;
+{$ELSE}
+const A = 2;
+{$ENDIF}
+{$IF defined(Mine) or defined(Other)}
+{$ENDIF}
+{$IFDEF Other}
+{$IFDEF Mine}
+{$ENDIF}
+{$ENDIF}
+{$I part.inc}
+implementation
+end.
+";
+        let part = "{$IFDEF Mine}{$ENDIF}{$IFDEF Other}a{$ENDIF}\n";
+        let fixture = Fixture::new(&[("Demo.pas", source), ("part.inc", part)]);
+        let tokens = |name: &str, range| {
+            semantic_tokens(fixture.workspace(), &fixture.files.uri(name), range).unwrap()
+        };
+        let describe = |source: &str, tokens: Vec<HighlightedToken>| {
+            tokens
+                .into_iter()
+                .filter(|token| {
+                    token.token_type == TYPE_INACTIVE_CODE
+                        || token_text(source, token).contains("Mine")
+                })
+                .map(|token| format!("{}: {}", token.start.line, token_text(source, &token)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            describe(source, tokens("Demo.pas", None)),
+            ["6: const A = 2;", "11: {$IFDEF Mine}", "12: {$ENDIF}"]
+        );
+        assert_eq!(
+            describe(part, tokens("part.inc", None)),
+            ["0: a"],
+            "an include file has the symbols of the unit"
+        );
+        let range = Range::new(Position::new(5, 0), Position::new(9, 0));
+        assert_eq!(
+            describe(source, tokens("Demo.pas", Some(range))),
+            ["6: const A = 2;"]
+        );
+    }
+
+    #[test]
+    fn exit_and_halt_have_their_own_types() {
+        let system = "\
+unit System;
+interface
+procedure Halt(Code: LongInt); overload;
+procedure Halt; overload;
+procedure RunError;
+implementation
+end.
+";
+        let source = "\
+unit Demo;
+interface
+type
+  TThing = class
+    procedure Exit;
+    procedure Halt;
+    procedure Run;
+  end;
+implementation
+procedure TThing.Exit;
+begin
+end;
+procedure TThing.Halt;
+begin
+end;
+procedure TThing.Run;
+begin
+  Exit;
+  Self.Halt;
+  RunError;
+end;
+function Work: Integer;
+begin
+  if Result = 1 then EXIT;
+  if Result = 2 then halt;
+  System.Halt(3);
+  Exit(4);
+end;
+end.
+";
+        let fixture = Fixture::new(&[("Demo.pas", source), ("System.pas", system)]);
+        let tokens =
+            semantic_tokens(fixture.workspace(), &fixture.files.uri("Demo.pas"), None).unwrap();
+        let found = tokens
+            .iter()
+            .filter_map(|token| {
+                let kind = match token.token_type {
+                    TYPE_EXIT_ROUTINE => "exit",
+                    TYPE_HALT_ROUTINE => "halt",
+                    _ => return None,
+                };
+                let text = token_text(source, token);
+                Some(format!("{}: {text} {kind}", token.start.line))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [
+                "23: EXIT exit",
+                "24: halt halt",
+                "25: Halt halt",
+                "26: Exit exit"
+            ]
+        );
+    }
+
+    #[test]
+    fn used_units_have_their_own_type_even_when_the_file_is_missing() {
+        let source = "\
+unit Demo;
+interface
+uses Classes, MissingUnit, System.SysUtils;
+implementation
+uses HiddenMissing;
+end.
+";
+        let fixture = Fixture::new(&[
+            ("Demo.pas", source),
+            (
+                "Classes.pas",
+                "unit Classes;\ninterface\nimplementation\nend.\n",
+            ),
+        ]);
+        let tokens =
+            semantic_tokens(fixture.workspace(), &fixture.files.uri("Demo.pas"), None).unwrap();
+        let names = |token_type| {
+            tokens
+                .iter()
+                .filter(|token| token.token_type == token_type)
+                .map(|token| token_text(source, token))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(TYPE_USED_UNIT),
+            [
+                "Classes",
+                "MissingUnit",
+                "System",
+                "SysUtils",
+                "HiddenMissing"
+            ]
+        );
+        assert!(
+            names(TYPE_NAMESPACE).contains(&"Demo".to_string()),
+            "the unit declaration stays a namespace"
+        );
+        assert!(
+            !names(TYPE_NAMESPACE)
+                .iter()
+                .any(|name| name == "Classes" || name == "MissingUnit"),
+            "used units are not namespaces"
+        );
+    }
+
+    fn token_text(source: &str, token: &HighlightedToken) -> String {
+        let line = source.lines().nth(token.start.line as usize).unwrap();
+        let start = token.start.character as usize;
+        let end = start + token.length as usize;
+        line[start..end].to_string()
     }
 }

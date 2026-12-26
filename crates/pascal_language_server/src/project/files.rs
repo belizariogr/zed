@@ -60,9 +60,12 @@ fn has_drive(path: &str) -> bool {
         && characters.next() == Some(MAIN_SEPARATOR)
 }
 
+/// Files are found under any spelling of their name.
+pub const IGNORES_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
 /// The key under which two spellings of one file compare equal on this operating system.
 pub fn path_key(path: &Path) -> PathBuf {
-    if cfg!(any(windows, target_os = "macos")) {
+    if IGNORES_CASE {
         PathBuf::from(path.to_string_lossy().to_lowercase())
     } else {
         path.to_path_buf()
@@ -70,7 +73,7 @@ pub fn path_key(path: &Path) -> PathBuf {
 }
 
 pub fn starts_with(path: &Path, directory: &Path) -> bool {
-    if cfg!(any(windows, target_os = "macos")) {
+    if IGNORES_CASE {
         path_key(path).starts_with(path_key(directory))
     } else {
         path.starts_with(directory)
@@ -270,9 +273,18 @@ impl DirectoryCache {
     /// directory has been created, deleted or renamed.
     pub fn invalidate(&self, path: &Path) {
         let mut listings = self.listings.write();
-        listings.retain(|directory, _| !starts_with(directory, path));
-        if let Some(parent) = path.parent() {
-            listings.remove(parent);
+        if IGNORES_CASE {
+            // The listing may have been made for another spelling.
+            let path = path_key(path);
+            listings.retain(|directory, _| {
+                let directory = path_key(directory);
+                !directory.starts_with(&path) && path.parent() != Some(directory.as_path())
+            });
+        } else {
+            listings.retain(|directory, _| !directory.starts_with(path));
+            if let Some(parent) = path.parent() {
+                listings.remove(parent);
+            }
         }
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
@@ -284,9 +296,17 @@ impl DirectoryCache {
 
     /// The directory with its spelling on disk, if it exists.
     pub fn find_directory(&self, path: &Path) -> Option<PathBuf> {
-        if self.listing(path).exists() {
+        let exists = self.listing(path).exists();
+        if exists && !IGNORES_CASE {
             return Some(path.to_path_buf());
         }
+        // Without regard to case a directory exists under any spelling, but the editor would take
+        // the files of another spelling for files outside of the project.
+        self.find_in_parent(path)
+            .or_else(|| exists.then(|| path.to_path_buf()))
+    }
+
+    fn find_in_parent(&self, path: &Path) -> Option<PathBuf> {
         let parent = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())?;

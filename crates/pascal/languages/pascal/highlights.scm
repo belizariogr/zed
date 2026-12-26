@@ -108,6 +108,19 @@
 (moduleName
   (identifier) @namespace)
 
+; Unit names in `uses`, `requires` and `contains` are imports, found or not.
+[
+  (declUses
+    (moduleName
+      (identifier) @keyword.control))
+  (declRequires
+    (moduleName
+      (identifier) @keyword.control))
+  (declContains
+    (moduleName
+      (identifier) @keyword.control))
+]
+
 (declType
   name: [
     (identifier) @type
@@ -220,12 +233,30 @@
 (exprCall
   entity: (identifier) @function.builtin
   (#match? @function.builtin
-    "^(?i:abs|addr|append|assert|assign(ed|file)?|blockread|blockwrite|break|chr|close(file)?|concat|continue|copy|dec|default|delete|dispose|eof|eoln|exclude|exit|fail|fillchar|finalize|flush|frac|freemem|getmem|halt|hi|high|inc|include|initialize|insert|int|ioresult|length|lo|low|move|new|odd|ofs|ord|paramcount|paramstr|pi|pos|pred|random|randomize|read(ln|str)?|reallocmem|reset|rewrite|round|runerror|seek|setlength|setstring|sizeof|bitsizeof|sqr|sqrt|str|succ|swap|trunc|typeinfo|getypekind|typeof|uniquestring|val|write(ln|str)?|arctan|cos|exp|ln|sin)$"))
+    "^(?i:abs|addr|append|assert|assign(ed|file)?|blockread|blockwrite|break|chr|close(file)?|concat|continue|copy|dec|default|delete|dispose|eof|eoln|exclude|fail|fillchar|finalize|flush|frac|freemem|getmem|hi|high|inc|include|initialize|insert|int|ioresult|length|lo|low|move|new|odd|ofs|ord|paramcount|paramstr|pi|pos|pred|random|randomize|read(ln|str)?|reallocmem|reset|rewrite|round|runerror|seek|setlength|setstring|sizeof|bitsizeof|sqr|sqrt|str|succ|swap|trunc|typeinfo|getypekind|typeof|uniquestring|val|write(ln|str)?|arctan|cos|exp|ln|sin)$"))
 
 (statement
   (identifier) @function.builtin
   (#match? @function.builtin
-    "^(?i:break|continue|exit|fail|halt|randomize|read(ln)?|runerror|write(ln)?)$"))
+    "^(?i:break|continue|fail|randomize|read(ln)?|runerror|write(ln)?)$"))
+
+; Looks like the other statements which direct the flow.
+([
+  (exprCall
+    entity: (identifier) @keyword.control)
+  (statement
+    (identifier) @keyword.control)
+]
+  (#match? @keyword.control "^(?i:exit)$"))
+
+; Ends the whole program. The theme's color for errors, see `status_syntax_styles`.
+([
+  (exprCall
+    entity: (identifier) @error)
+  (statement
+    (identifier) @error)
+]
+  (#match? @error "^(?i:halt)$"))
 
 ; Literals
 (literalNumber) @number
@@ -465,6 +496,10 @@
 (caseElse
   (kElse) @keyword.control)
 
+; The `end` that closes `try`/`except`/`finally`.
+(try
+  (kEnd) @keyword.control)
+
 ; `virtual`, `override`, `message`...
 (procAttribute
   .
@@ -489,4 +524,5 @@
 ((lineComment) @comment.doc
   (#match? @comment.doc "^///"))
 
-(pp) @preproc
+; The theme's color for ignored files, see `status_syntax_styles`.
+(pp) @ignored

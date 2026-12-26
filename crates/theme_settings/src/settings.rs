@@ -1,7 +1,7 @@
 #![allow(missing_docs)]
 
 use crate::schema::{status_colors_refinement, syntax_overrides, theme_colors_refinement};
-use crate::{merge_accent_colors, merge_player_colors};
+use crate::{merge_accent_colors, merge_player_colors, status_syntax_styles};
 use collections::HashMap;
 use gpui::{
     App, Context, Font, FontFallbacks, FontStyle, FontWeight, Global, Pixels, SharedString,
@@ -556,7 +556,9 @@ impl ThemeSettings {
         merge_accent_colors(&mut base_theme.styles.accents, &theme_overrides.accents);
         base_theme.styles.syntax = SyntaxTheme::merge(
             base_theme.styles.syntax.clone(),
-            syntax_overrides(theme_overrides),
+            status_syntax_styles(&status_color_refinement)
+                .chain(syntax_overrides(theme_overrides))
+                .collect(),
         );
     }
 }
@@ -887,5 +889,42 @@ mod tests {
                 .color(::theme::ThemeColorField::EditorCodeLensForeground),
             green
         );
+    }
+
+    #[test]
+    fn syntax_styles_ignored_and_error_have_the_colors_of_the_theme() {
+        let style = |style: serde_json::Value| -> ::settings::ThemeStyleContent {
+            serde_json::from_value(style).unwrap()
+        };
+        let color = |text: &str| ::theme::try_parse_color(text).unwrap();
+        let colors = |theme: &Theme| {
+            ["ignored", "error"].map(|name| {
+                let highlight = theme.styles.syntax.style_for_name(name);
+                highlight.unwrap().color.unwrap()
+            })
+        };
+
+        let mut theme = theme_with_colors(Default::default());
+        let status = &theme.styles.status;
+        assert_eq!(colors(&theme), [status.ignored, status.error]);
+        for (ignored, error) in [("#8c8c8c", "#f14c4c"), ("#ff00aa", "#0000ff")] {
+            theme = crate::refine_theme(&crate::ThemeContent {
+                name: "Test".into(),
+                appearance: ::theme::AppearanceContent::Dark,
+                style: style(serde_json::json!({ "ignored": ignored, "error": error })),
+            });
+            assert_eq!(colors(&theme), [color(ignored), color(error)]);
+        }
+
+        ThemeSettings::modify_theme(
+            &mut theme,
+            &style(serde_json::json!({ "error": "#ff0000" })),
+        );
+        assert_eq!(colors(&theme), [color("#ff00aa"), color("#ff0000")]);
+        ThemeSettings::modify_theme(
+            &mut theme,
+            &style(serde_json::json!({ "ignored": "#00ff00" })),
+        );
+        assert_eq!(colors(&theme), [color("#00ff00"), color("#ff0000")]);
     }
 }

@@ -237,6 +237,7 @@ async fn test_launch_with_gdb(cx: &mut TestAppContext) {
     let config = json!({
         "request": "launch",
         "program": "bin/app",
+        "engine": "gdb",
         "args": ["--port", "80"],
         "env": { "A": "b" },
         "ignoreExceptions": ["EAbort"],

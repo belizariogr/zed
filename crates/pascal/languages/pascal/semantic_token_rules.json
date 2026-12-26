@@ -1,11 +1,12 @@
-// The server reports constants with the `readonly` modifier, `Self`, `Result` and other identifiers
-// of the compiler with `defaultLibrary`, and code which is switched off by `{$IFDEF}` with
-// `inactive`. It also sends `local`, `global`, `field`, `published`, `static`, `abstract` and
+// The server reports constants with the `readonly` modifier, and `Self`, `Result` and other
+// identifiers of the compiler with `defaultLibrary`. The types `usedUnit`, `inactiveCode` for what
+// `{$IFDEF}` switches off, `exitRoutine` for `Exit` and `haltRoutine` for `Halt` are its own. It also
+// sends the modifiers `local`, `global`, `field`, `published`, `static`, `abstract` and
 // `modification`, which have no style of their own, so that users can write rules for them.
 [
   {
-    "token_modifiers": ["inactive"],
-    "style": ["comment"]
+    "token_type": "inactiveCode",
+    "style": ["ignored", "comment"]
   },
   {
     "token_modifiers": ["deprecated"],
@@ -43,5 +44,18 @@
   {
     "token_type": "macro",
     "style": ["preproc", "function.macro", "constant"]
+  },
+  {
+    // Unit names in `uses`, `requires` and `contains`.
+    "token_type": "usedUnit",
+    "style": ["keyword.control", "keyword"]
+  },
+  {
+    "token_type": "exitRoutine",
+    "style": ["keyword.control", "keyword"]
+  },
+  {
+    "token_type": "haltRoutine",
+    "style": ["error", "keyword.control", "keyword"]
   }
 ]

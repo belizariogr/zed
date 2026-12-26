@@ -14,7 +14,10 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::{
-    project::{files::path_key, model::FileChange},
+    project::{
+        files::{IGNORES_CASE, path_key},
+        model::FileChange,
+    },
     syntax::Name,
     text::SourceText,
 };
@@ -29,7 +32,7 @@ pub struct Document {
 
 /// Equal for two spellings of one file. Borrowed where the file system distinguishes case.
 pub(super) fn file_key(path: &Path) -> Cow<'_, Path> {
-    if cfg!(any(windows, target_os = "macos")) {
+    if IGNORES_CASE {
         Cow::Owned(path_key(path))
     } else {
         Cow::Borrowed(path)
@@ -333,7 +336,8 @@ impl FileStore {
             .collect()
     }
 
-    /// Compares all files in memory with the disk, for systems without reliable notifications.
+    /// Compares all files in memory with the disk, for systems without reliable notifications. The
+    /// paths have the spelling of [`file_key`].
     pub fn outdated(&self) -> Vec<(PathBuf, FileChange)> {
         let mut known: FxHashMap<Arc<Path>, Option<Stamp>> = self
             .facts
