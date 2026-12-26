@@ -1,0 +1,18 @@
+{
+  "grammars": [
+    {
+      "name": "pascal",
+      "camelcase": "Pascal",
+      "scope": "source.pascal",
+      "path": ".",
+      "file-types": ["pas", "pp", "lpr", "dpr", "dpk", "inc", "p"]
+    }
+  ],
+  "metadata": {
+    "version": "0.11.0",
+    "license": "MIT",
+    "description": "Object Pascal (Free Pascal, Lazarus, Delphi) grammar for Zed",
+    "links": { "repository": "https://github.com/Isopod/tree-sitter-pascal" }
+  },
+  "bindings": { "c": false, "go": false, "node": false, "python": false, "rust": false, "swift": false }
+}

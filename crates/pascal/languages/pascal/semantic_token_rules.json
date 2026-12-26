@@ -1,0 +1,47 @@
+// The server reports constants with the `readonly` modifier, `Self`, `Result` and other identifiers
+// of the compiler with `defaultLibrary`, and code which is switched off by `{$IFDEF}` with
+// `inactive`. It also sends `local`, `global`, `field`, `published`, `static`, `abstract` and
+// `modification`, which have no style of their own, so that users can write rules for them.
+[
+  {
+    "token_modifiers": ["inactive"],
+    "style": ["comment"]
+  },
+  {
+    "token_modifiers": ["deprecated"],
+    "strikethrough": true
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["readonly"],
+    "style": ["constant"]
+  },
+  {
+    "token_type": "property",
+    "token_modifiers": ["readonly"],
+    "style": ["constant"]
+  },
+  {
+    "token_type": "variable",
+    "token_modifiers": ["defaultLibrary"],
+    "style": ["variable.special", "variable.builtin"]
+  },
+  {
+    "token_type": "enumMember",
+    "style": ["type.enum.member", "type.enum", "variant", "constant"]
+  },
+  {
+    // Event properties such as `OnClick`, which would otherwise look like types.
+    "token_type": "event",
+    "style": ["property"]
+  },
+  {
+    "token_type": "type",
+    "token_modifiers": ["defaultLibrary"],
+    "style": ["type.builtin", "type"]
+  },
+  {
+    "token_type": "macro",
+    "style": ["preproc", "function.macro", "constant"]
+  }
+]

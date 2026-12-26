@@ -150,6 +150,9 @@ members = [
     "crates/opencode",
     "crates/outline",
     "crates/outline_panel",
+    "crates/pascal",
+    "crates/pascal_language_server",
+    "crates/pascal_ui",
     "crates/path",
     "crates/paths",
     "crates/picker",
@@ -417,6 +420,9 @@ openai_subscribed = { path = "crates/openai_subscribed" }
 opencode = { path = "crates/opencode" }
 outline = { path = "crates/outline" }
 outline_panel = { path = "crates/outline_panel" }
+pascal = { path = "crates/pascal" }
+pascal_language_server = { path = "crates/pascal_language_server" }
+pascal_ui = { path = "crates/pascal_ui" }
 path = { path = "crates/path" }
 paths = { path = "crates/paths" }
 perf = { path = "tooling/perf", default-features = false }
@@ -568,6 +574,7 @@ brush-parser = "0.3"
 bytes = "1.0"
 cargo_metadata = "0.23"
 cargo_toml = "0.21"
+cc = "1.2"
 chardetng = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 ciborium = "0.2"
@@ -738,6 +745,7 @@ reqwest = { git = "https://github.com/zed-industries/reqwest.git", rev = "33bc76
     "socks",
     "stream",
 ], package = "zed-reqwest", version = "0.12.15-zed" }
+roxmltree = "0.21"
 rsa = { version = "0.10", default-features = false, features = ["encoding", "getrandom", "pkcs1v15", "std"] }
 jupyter-zmq-client = { version = "3.0.0", default-features = false, features = [
     "async-dispatcher-runtime", "aws-lc-rs"

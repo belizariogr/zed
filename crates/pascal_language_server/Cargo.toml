@@ -1,0 +1,42 @@
+[package]
+name = "pascal_language_server"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/pascal_language_server.rs"
+doctest = false
+
+[[bin]]
+name = "pascal-language-server"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+arc-swap.workspace = true
+bitflags.workspace = true
+encoding_rs.workspace = true
+log.workspace = true
+lsp-types.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+regex.workspace = true
+roxmltree.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+walkdir.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-registry.workspace = true
+
+[dev-dependencies]
+indoc.workspace = true
+pretty_assertions.workspace = true
+tempfile.workspace = true

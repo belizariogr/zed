@@ -171,6 +171,9 @@ onboarding.workspace = true
 outline.workspace = true
 outline_panel.workspace = true
 parking_lot.workspace = true
+pascal = { workspace = true, features = ["load-grammars"] }
+pascal_language_server.workspace = true
+pascal_ui.workspace = true
 paths.workspace = true
 picker.workspace = true
 profiling.workspace = true

@@ -2416,6 +2416,8 @@
     ],
     "Markdown": [".rules", ".cursorrules", ".windsurfrules", ".clinerules"],
     "Env": [".env.*"],
+    // The project files of Lazarus and Delphi.
+    "XML": ["lpi", "lpk", "lps", "dproj", "groupproj"],
   },
   // Settings for which version of Node.js and NPM to use when installing
   // language servers and Copilot.
@@ -2641,6 +2643,19 @@
         "allowed": true,
       },
     },
+    "Pascal": {
+      "tab_size": 2,
+      "language_servers": ["pascal-language-server", "..."],
+      "semantic_tokens": "combined",
+      "document_folding_ranges": "on",
+      "format_on_save": "off",
+      "remove_trailing_whitespace_on_save": false,
+      "ensure_final_newline_on_save": false,
+      "inlay_hints": {
+        "enabled": true,
+        "show_parameter_hints": false,
+      },
+    },
     "PHP": {
       "language_servers": ["phpactor", "!intelephense", "!phptools", "!phpantom", "..."],
       "prettier": {
@@ -2859,6 +2874,58 @@
       "env": {
         "RUST_LOG": "info",
       },
+    },
+  },
+  // Settings for Pascal: Free Pascal, Lazarus and Delphi. They can be overridden per project in
+  // `.zed/settings.json`. Paths may start with `~`, may contain Lazarus macros such as `$Env(NAME)`,
+  // and are relative to the root of the project.
+  "pascal": {
+    // The directory of Lazarus which contains `lcl` and `lazbuild`. Empty to find it through the
+    // configuration of the IDE, fpcupdeluxe, PATH and the usual directories.
+    "lazarus_directory": "",
+    // The configuration directory of the Lazarus IDE, like its `--primary-config-path` option.
+    "lazarus_config_directory": "",
+    // The path of the Free Pascal compiler `fpc`. Empty to use the one chosen in Lazarus or the one
+    // in PATH.
+    "fpc_compiler": "",
+    // The directory of the Free Pascal sources, which contains `rtl` and `packages`.
+    "fpc_source_directory": "",
+    // The directory of RAD Studio, which contains `bin` and `source`. A copy of `source` is enough
+    // to navigate in Delphi projects on systems other than Windows.
+    "delphi_directory": "",
+    // The project all files belong to: a .lpi, .lpk, .dproj, .dpr, .lpr or .dpk file. Empty to use
+    // the project selected in the editor, or else the one each file belongs to.
+    "project_file": "",
+    // The name of a Lazarus build mode or of a Delphi build configuration, for projects whose build
+    // mode was not selected in the editor. Empty for the active one of the project.
+    "build_mode": "",
+    // The target system, for example "x86_64-linux" or "win64", unless one was selected in the editor.
+    // Empty for the target of the project.
+    "target": "",
+    // The widget set of the LCL, for example "gtk2", "qt6", "win32" or "cocoa". Empty for the default
+    // of Lazarus.
+    "widget_set": "",
+    // Directories which are searched for units after those of the project. "dir/*" includes the direct
+    // subdirectories, and "dir/**" everything below "dir".
+    "unit_search_paths": [],
+    // Directories which are searched for include files after those of the project.
+    "include_search_paths": [],
+    // Conditional symbols in addition to those of the project: "NAME" or "NAME=value".
+    "defines": [],
+    // Names of directories which are not searched for projects and units.
+    "excluded_directories": [],
+    // Whether the compiler may be run to ask for its version and predefined symbols.
+    "probe_compiler": true,
+    // The maximum number of problems which are reported per file.
+    "max_diagnostics": 200,
+    // How documents are formatted, apart from the indentation, which follows the style of the file.
+    "formatting": {
+      // What happens to the spaces around operators, commas and colons:
+      // - "preserve": They remain as they are.
+      // - "normalize": `a := b + c;` and `x, y: Integer`. Wider gaps remain, as they align something.
+      "spacing": "preserve",
+      // How keywords are written: "preserve", "lower" or "upper".
+      "keyword_case": "preserve",
     },
   },
   // Common language server settings.

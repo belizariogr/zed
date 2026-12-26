@@ -13,8 +13,9 @@ use settings_macros::{MergeFrom, with_fallible_options};
 use util::serde::default_true;
 
 use crate::{
-    AllLanguageSettingsContent, DelayMs, ExtendingVec, ParseStatus, ProjectTerminalSettingsContent,
-    RootUserSettings, SaturatingBool, SplicingVec, fallible_options,
+    AllLanguageSettingsContent, DelayMs, ExtendingVec, ParseStatus, PascalSettingsContent,
+    ProjectTerminalSettingsContent, RootUserSettings, SaturatingBool, SplicingVec,
+    fallible_options,
 };
 
 #[with_fallible_options]
@@ -85,12 +86,16 @@ pub struct ProjectSettingsContent {
     ///
     /// Default: false
     pub disable_ai: Option<SaturatingBool>,
+
+    /// Settings for Pascal: Free Pascal, Lazarus and Delphi.
+    pub pascal: Option<PascalSettingsContent>,
 }
 
 crate::fallible_options::flattened_deserialize!(ProjectSettingsContent {
     sections: { all_languages, worktree },
     options: {
         terminal, context_server_timeout, load_direnv, git_hosting_providers, disable_ai,
+        pascal,
     },
     defaults: { lsp, dap, context_servers },
 });

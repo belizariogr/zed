@@ -1,0 +1,502 @@
+[BP_STRINGS] TestStrings
+  AnsiS: AnsiString = 'Olá, São Paulo'
+  EmptyS: AnsiString = ''
+  UniS: UnicodeString = 'Unicode: ação €'
+  WideS: WideString = 'Wide: ñandú'
+  ShortS: ShortString = 'curta'
+  Short10: AnsiChar[3] = 'dez'
+  Utf8S: UTF8String = 'utf8 é'
+  RawS: RawByteString = 'raw'
+  Latin: TLatin1String = 'latin é ç'
+  PC: PChar = 'Olá, São Paulo'
+    *PC: AnsiChar = 'O'
+  Ch: AnsiChar = 'x'
+  WCh: WideChar = 'ç'
+  LongS: AnsiString = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa... (1019 characters)
+  CharArr: AnsiChar[16] = 'chars'
+    [0]: AnsiChar = 'c'
+    [1]: AnsiChar = 'h'
+    [2]: AnsiChar = 'a'
+    [3]: AnsiChar = 'r'
+    [4]: AnsiChar = 's'
+    [5]: AnsiChar = #0
+    [6]: AnsiChar = #0
+    [7]: AnsiChar = #0
+    [8]: AnsiChar = #0
+    [9]: AnsiChar = #0
+    [10]: AnsiChar = #0
+    [11]: AnsiChar = #0
+    [12]: AnsiChar = #0
+    [13]: AnsiChar = #0
+    [14]: AnsiChar = #0
+    [15]: AnsiChar = #0
+AnsiS => 'Olá, São Paulo' <AnsiString>
+ansis => 'Olá, São Paulo' <AnsiString>
+ANSIS => 'Olá, São Paulo' <AnsiString>
+AnsiS[1] => 'O' <AnsiChar>
+AnsiS[5] => ',' <AnsiChar>
+AnsiS + 'x' => 'Olá, São Paulox' <char[19]>
+AnsiS = 'raw' => False <bool>
+RawS = 'raw' => True <bool>
+Length(AnsiS) => 16 <char[2]>
+LongS => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa... (1019 characters) <AnsiString>
+UniS => 'Unicode: ação €' <UnicodeString>
+WideS[1] => 'W' <WideChar>
+ShortS => 'curta' <ShortString>
+ShortS[1] => 'c' <AnsiChar>
+ShortS = 'curta' => True <bool>
+PC => 'Olá, São Paulo' <PChar>
+PC[1] => 'l' <AnsiChar>
+PC^ => 'O' <AnsiChar>
+Ch = 'x' => True <bool>
+Ord(Ch) => 120 <char[3]>
+Copy(AnsiS,1,3) => 'Olá' <char[6]>
+UpperCase(RawS) => 'RAW' <char[5]>
+@AnsiS => $ADDRESS <char[13]>
+Greeting => ? <char[1]>
+MaxItems => 5 <char[1]>
+TypedConst => ['um', 'dois', 'três'] <AnsiString[3]>
+TypedConst[1] => 'dois' <AnsiString>
+GlobalText => 'texto global' <AnsiString>
+ShapesUnit.GlobalText => 'texto global' <AnsiString>
+Chr(65) => 'A' <char[3]>
+CharArr => 'chars' <AnsiChar[16]>
+EmptyS => '' <AnsiString>
+EmptyS = '' => True <bool>
+Pos('l', AnsiS) => 2 <char[1]>
+
+[BP_ARRAYS] TestArrays
+  Open: LongInt[] = Length=3 [1, 2, 3]
+    [0]: LongInt = 1
+    [1]: LongInt = 2
+    [2]: LongInt = 3
+  $highOPEN: Int64 = 2
+  Strs: AnsiString[] = Length=2 ['a', 'b']
+    [0]: AnsiString = 'a'
+    [1]: AnsiString = 'b'
+  $highSTRS: Int64 = 1
+  Mixed: TVarRec[] = Length=4 [1, 'x', 2.5, True]
+    [0]: TVarRec = 1
+    [1]: TVarRec = 'x'
+    [2]: TVarRec = 2.5
+    [3]: TVarRec = True
+  $highMIXED: Int64 = 3
+  Dyn: LongInt[16] = Length=4 [0, 10, 20, 30]
+    [0]: LongInt = 0
+    [1]: LongInt = 10
+    [2]: LongInt = 20
+    [3]: LongInt = 30
+  DynT: TIntArray = Length=2 [10, 20]
+    [0]: LongInt = 10
+    [1]: LongInt = 20
+  EmptyDyn: AnsiString[16] = []
+  DynStr: AnsiString[16] = Length=3 ['zero', 'um', 'dois']
+    [0]: AnsiString = 'zero'
+    [1]: AnsiString = 'um'
+    [2]: AnsiString = 'dois'
+  Dyn2: LongInt[16][16] = Length=2 [Length=3 [0, 0, 0], Length=3 [0, 0, 42]]
+    [0]: LongInt[16] = Length=3 [0, 0, 0]
+    [1]: LongInt[16] = Length=3 [0, 0, 42]
+  DynRec: TPointRec[16] = Length=2 [(X: 0; Y: 0; Name: ''), (X: 7; Y: 0; Name: 'rec1')]
+    [0]: TPointRec = (X: 0; Y: 0; Name: '')
+    [1]: TPointRec = (X: 7; Y: 0; Name: 'rec1')
+  DynObj: TShape[16] = Length=2 [TCircle($ADDRESS), nil]
+    [0]: TShape = TCircle($ADDRESS) Name='dyn'
+    [1]: TShape = nil
+  Stat: LongInt[5] = [1, 4, 9, 16, 25]
+    [1]: LongInt = 1
+    [2]: LongInt = 4
+    [3]: LongInt = 9
+    [4]: LongInt = 16
+    [5]: LongInt = 25
+  Matrix: TMatrix = [[0, 0, 0], [0, 99, 0]]
+    [1]: LongInt[3] = [0, 0, 0]
+    [2]: LongInt[3] = [0, 99, 0]
+  EnumArr: LongInt[4] = [1, 2, 3, 4]
+    [clRed]: LongInt = 1
+    [clGreen]: LongInt = 2
+    [clBlue]: LongInt = 3
+    [clNone]: LongInt = 4
+  Bytes: TBytes = Length=3 [1, 2, 255]
+    [0]: Byte = 1
+    [1]: Byte = 2
+    [2]: Byte = 255
+  I: LongInt = 6
+Dyn => Length=4 [0, 10, 20, 30] <LongInt[16]>
+Dyn[2] => 20 <LongInt>
+High(Dyn) => 3 <char[1]>
+Length(Dyn) => 4 <char[1]>
+Dyn2 => Length=2 [Length=3 [0, 0, 0], Length=3 [0, 0, 42]] <LongInt[16][16]>
+Dyn2[1][2] => 42 <LongInt>
+Dyn2[1,2] => 42 <LongInt>
+DynStr[1] => 'um' <AnsiString>
+DynRec[1] => (X: 7; Y: 0; Name: 'rec1') <TPointRec>
+DynRec[1].X => 7 <LongInt>
+DynRec[1].Name => 'rec1' <AnsiString>
+DynObj[0].FName => 'dyn' <AnsiString>
+DynObj[0].Name => 'dyn' <AnsiString>
+Stat[2] => 4 <LongInt>
+Matrix[2,1] => 99 <LongInt>
+Matrix[2][1] => 99 <LongInt>
+EnumArr[clGreen] => 2 <LongInt>
+EnumArr => [1, 2, 3, 4] <LongInt[4]>
+Open => Length=3 [1, 2, 3] <char[18]>
+Open[1] => 2 <LongInt>
+Open[2] => 3 <LongInt>
+High(Open) => 2 <char[1]>
+Strs[1] => 'b' <AnsiString>
+Mixed[1] => 'x' <TVarRec>
+Low(Stat) => 1 <char[1]>
+Bytes[2] => 255 <Byte>
+I div 4 => 1 <char[1]>
+I mod 4 => 2 <char[1]>
+I shl 2 => 24 <char[2]>
+I and 3 => 2 <char[1]>
+I or 9 => 15 <char[2]>
+not I => -7 <char[2]>
+I > 3 => True <bool>
+(I > 3) and (I < 9) => True <bool>
+(I > 3) or (I = 2) => True <bool>
+I <> 6 => False <bool>
+I = 6 => True <bool>
+$FF => 255 <char[3]>
+I / 4 => 1.5 <char[3]>
+-I => -6 <char[2]>
+I xor 1 => 7 <char[1]>
+1.5 * 2 => 3 <char[1]>
+SizeOf(Matrix) => 24 <char[2]>
+
+[BP_SCALARS] TestScalars
+  B: Boolean = True
+  LB: LongBool = True
+  By: Byte = 200
+  Sh: ShortInt = -5
+  W: Word = 65000
+  I: LongInt = -123456
+  C: LongWord = 4000000000
+  I64: Int64 = -9000000000
+  Q: QWord = 18446744073709551615
+  Si: Single = 1.25
+  D: Double = 3.1415899999999999
+  E: char[7] = 2.71828
+  Cur: Currency = 1234.5678
+  DT: TDateTime = 2026-12-25 13:45:30 (46381.57326388889)
+  Dat: TDate = 2026-01-02 (46024)
+  Tim: TTime = 08:09:10 (0.33969907407407407)
+  Col: TColor = clGreen
+  Cols: char[15] = [clRed, clBlue]
+  EmptyCols: char[2] = []
+  Chars: char[17] = [13, 48, 97..101]
+  Days: char[11] = [1, 15, 31]
+  R: char[2] = 15
+  P: Pointer = 0xADDRESS
+  PI: PInteger = $ADDRESS
+    *PI: LongInt = -123456
+  G: TGuid = {8D5D5F0C-8A0B-4C39-9E0F-6B1C2D3E4F50}
+  V: Variant = 'texto variant'
+  VI: Variant = 42
+  VD: Variant = 1.5
+  VN: Variant = Null
+  VA: Variant = Variant array [0..2]
+    [0]: Variant = 1
+    [1]: Variant = 'dois'
+    [2]: Variant = 3
+  M: TMethod = (Code: nil; Data: nil)
+    Code: Pointer = 0xADDRESS
+    Data: Pointer = 0xADDRESS
+  Proc: TProcedure = <not available>
+B => True <Boolean>
+B = True => True <bool>
+not B => False <bool>
+LB => True <LongBool>
+Col => clGreen <TColor>
+Col = clGreen => True <bool>
+Ord(Col) => 1 <char[1]>
+clBlue => clBlue <char[6]>
+TColor(2) => clBlue <char[6]>
+TColor.clBlue => clBlue <char[6]>
+Cols => [clRed, clBlue] <char[15]>
+clRed in Cols => True <bool>
+clGreen in Cols => False <bool>
+[clRed] => [clRed] <char[7]>
+Cols + [clGreen] => [clRed..clBlue] <char[15]>
+P => 0xADDRESS <Pointer>
+P = nil => False <bool>
+nil => nil <char[3]>
+PI^ => -123456 <LongInt>
+PInteger(P)^ => -123456 <LongInt>
+Integer(P^) => -123456 <char[7]>
+G => {8D5D5F0C-8A0B-4C39-9E0F-6B1C2D3E4F50} <TGuid>
+V => 'texto variant' <Variant>
+VI => 42 <Variant>
+VA => Variant array [0..2] <Variant>
+Cur => 1234.5678 <Currency>
+DT => 2026-12-25 13:45:30 (46381.57326388889) <TDateTime>
+E => 2.71828 <char[7]>
+Q => 18446744073709551615 <QWord>
+Integer(Col) => 1 <char[1]>
+Byte(I) => 192 <char[3]>
+Trunc(D) => 3 <char[1]>
+Round(D) => 3 <char[1]>
+Abs(I) => 123456 <char[6]>
+D * 2 => 6.28318 <char[7]>
+I64 + 1 => -8999999999 <char[11]>
+Chars => [13, 48, 97..101] <char[17]>
+'a' in Chars => True <bool>
+R => 15 <char[2]>
+SizeOf(I) => 4 <char[1]>
+Assigned(P) => True <bool>
+Proc => @CallHelper <char[11]>
+M => (Code: nil; Data: nil) <TMethod>
+
+[BP_OBJECTS] TestObjects
+  Shape: TShape = TCircle($ADDRESS) Name='Círculo'
+    FRadius: Double = 2.5
+    FNext: TCircle = TCircle($ADDRESS) Name='próximo'
+    FName: AnsiString = 'Círculo'
+    FColor: TColor = clBlue
+    FTag: Int64 = 9223372036854775807
+    FOrigin: TPointRec = (X: 10; Y: 20; Name: 'origem')
+    (TInterfacedObject): char[1] =  
+  Circle: TCircle = TCircle($ADDRESS) Name='Círculo'
+    FRadius: Double = 2.5
+    FNext: TCircle = TCircle($ADDRESS) Name='próximo'
+    FName: AnsiString = 'Círculo'
+    FColor: TColor = clBlue
+    FTag: Int64 = 9223372036854775807
+    FOrigin: TPointRec = (X: 10; Y: 20; Name: 'origem')
+    (TInterfacedObject): char[1] =  
+  NilShape: TShape = nil
+  Intf: TCircle = TCircle($ADDRESS) Name='interface'
+    FRadius: Double = 9
+    FNext: TCircle = nil
+    FName: AnsiString = 'interface'
+    FColor: TColor = clBlue
+    FTag: Int64 = 9223372036854775807
+    FOrigin: TPointRec = (X: 10; Y: 20; Name: 'origem')
+    (TInterfacedObject): char[1] =  
+  NilIntf: char[3] = nil
+  Obj: TObject = TCircle($ADDRESS) Name='Círculo'
+    FRadius: Double = 2.5
+    FNext: TCircle = TCircle($ADDRESS) Name='próximo'
+    FName: AnsiString = 'Círculo'
+    FColor: TColor = clBlue
+    FTag: Int64 = 9223372036854775807
+    FOrigin: TPointRec = (X: 10; Y: 20; Name: 'origem')
+    (TInterfacedObject): char[1] =  
+  SL: TStringList = TStringList($ADDRESS) Count=3
+    [0]: AnsiString = 'primeira linha'
+    [1]: AnsiString = 'segunda'
+    [2]: AnsiString = 'chave=valor'
+    (fields): char[1] =  
+  Strs: TStrings = TStringList($ADDRESS) Count=3
+    [0]: AnsiString = 'primeira linha'
+    [1]: AnsiString = 'segunda'
+    [2]: AnsiString = 'chave=valor'
+    (fields): char[1] =  
+  L: TList = TList($ADDRESS) Count=2
+    [0]: TCircle = TCircle($ADDRESS) Name='Círculo'
+    [1]: Pointer = 0xADDRESS
+    (fields): char[1] =  
+  Shapes: TFPGObjectList$1$crc06B0D3B8_crc4B04FC19 = TFPGObjectList<ShapesUnit.TShape>($ADDRESS) Count=1
+    [0]: TShape = TCircle($ADDRESS) Name='Círculo'
+    (fields): char[1] =  
+  Ints: TFPGList$1$crc713F463B_crc4B04FC19 = TFPGList<System.LongInt>($ADDRESS) Count=2
+    [0]: LongInt = 5
+    [1]: LongInt = 6
+    (fields): char[1] =  
+  Map: TFPGMap$2$crcABB1CE5E_crc4B04FC19 = TFPGMap<System.AnsiString,System.LongInt>($ADDRESS) Count=2
+    'a': LongInt = 1
+    'b': LongInt = 2
+    (fields): char[1] =  
+  Dict: TDictionary$2$crcDC3E5BDD_crc1CEAE787 = TDictionary<System.AnsiString,ShapesUnit.TShape>($ADDRESS) Count=2
+    'c2': TShape = nil
+    'c1': TShape = TCircle($ADDRESS) Name='Círculo'
+    (fields): char[1] =  
+  GL: TList$1$crc713F463B_crc1CEAE787 = TList<System.LongInt>($ADDRESS) Count=2
+    [0]: LongInt = 100
+    [1]: LongInt = 200
+    (fields): char[1] =  
+  GOL: TObjectList$1$crc06B0D3B8_crc1CEAE787 = TObjectList<ShapesUnit.TShape>($ADDRESS) Count=1
+    [0]: TShape = TCircle($ADDRESS) Name='Círculo'
+    (fields): char[1] =  
+  Rec: TPointRec = (X: 1; Y: 2; Name: 'registro')
+    X: LongInt = 1
+    Y: LongInt = 2
+    Name: AnsiString = 'registro'
+  PRec: PPointRec = $ADDRESS
+    X: LongInt = 1
+    Y: LongInt = 2
+    Name: AnsiString = 'registro'
+  VRec: TVariantRec = (Kind: 1; AsInt: 0)
+    Kind: Byte = 1
+    AsInt: LongInt = 0
+    AsDouble: Double = 1.5
+    AsBytes: Byte[8] = [0, 0, 0, 0, 0, 0, 248, 63]
+  Adv: TAdvRec = (FValue: 21)
+    FValue: LongInt = 21
+    Value: LongInt = 21
+  OldObj: TObj = (A: 3; B: 4)
+    A: LongInt = 3
+    B: LongInt = 4
+  Box: TBox$1$crc8D68C026_crcF94DCFD9 = TBox<System.AnsiString>($ADDRESS)
+    FItem: AnsiString = 'caixa'
+  Cls: TClass = class of TCircle
+  ShapeCls: $__vtbl_ptr_type * = ()
+  Ev: TNotifyEvent = {Self:nil}
+    Proc: void (Pointer, TObject) = <not available>
+    Self: TObject = nil
+  Stream: TMemoryStream = TMemoryStream($ADDRESS)
+    FCapacity: Int64 = 4096
+    FMemory: Pointer = 0xADDRESS
+    FSize: Int64 = 1
+    FPosition: Int64 = 1
+    FSizeBoundsSeek: Boolean = False
+Shape => TCircle($ADDRESS) Name='Círculo' <TShape>
+Shape^ => TCircle($ADDRESS) Name='Círculo' <TShape>
+Shape.FName => 'Círculo' <AnsiString>
+Shape.Name => 'Círculo' <AnsiString>
+Shape.fname => 'Círculo' <AnsiString>
+Shape.Tag => 9223372036854775807 <Int64>
+Shape.Description => error: TShape has no member 'Description'
+Shape.Area => error: TShape has no member 'Area'
+Shape.Area() => error: TShape has no member 'Area'
+Circle.Radius => 2.5 <Double>
+Circle.FNext.FName => 'próximo' <AnsiString>
+Circle.Next.Name => 'próximo' <AnsiString>
+TCircle(Shape) => TCircle($ADDRESS) Name='Círculo' <TCircle>
+TCircle(Shape).FRadius => 2.5 <Double>
+TCircle(Shape).Radius => 2.5 <Double>
+Shape is TCircle => True <bool>
+(Shape as TCircle).FRadius => 2.5 <Double>
+Shape.ClassName => 'TCircle' <char[9]>
+NilShape => nil <TShape>
+NilShape = nil => True <bool>
+NilShape.FName => error: nil object
+Intf => TCircle($ADDRESS) Name='interface' <TCircle>
+Intf.Area => error: IShape has no member 'Area'
+SL => TStringList($ADDRESS) Count=3 <TStringList>
+SL.Count => 3 <char[1]>
+SL[0] => 'primeira linha' <AnsiString>
+SL.Strings[0] => 'primeira linha' <AnsiString>
+SL.Text => 'primeira linha'#10'segunda'#10'chave=valor'#10 <char[47]>
+L[0] => TCircle($ADDRESS) Name='Círculo' <TCircle>
+Shapes[0] => TCircle($ADDRESS) Name='Círculo' <TShape>
+Shapes.Count => 1 <LongInt>
+Ints[1] => 6 <LongInt>
+Map['a'] => 1 <LongInt>
+Dict['c1'] => TCircle($ADDRESS) Name='Círculo' <TShape>
+Rec => (X: 1; Y: 2; Name: 'registro') <TPointRec>
+Rec.Name => 'registro' <AnsiString>
+PRec^ => (X: 1; Y: 2; Name: 'registro') <TPointRec>
+PRec^.Name => 'registro' <AnsiString>
+PRec.Name => 'registro' <AnsiString>
+VRec => (Kind: 1; AsInt: 0) <TVariantRec>
+Adv.Value => 21 <LongInt>
+Adv.Doubled => error: TAdvRec has no member 'Doubled'
+Box.Item => 'caixa' <AnsiString>
+Box.FItem => 'caixa' <AnsiString>
+Cls => class of TCircle <TClass>
+Cls.ClassName => 'TCircle' <char[9]>
+TShape.InstanceCount => 4 <LongInt>
+Shape.InstanceCount => 4 <LongInt>
+Shape.FOrigin.X => 10 <LongInt>
+Shape.Color => clBlue <TColor>
+Shape.Color = clBlue => True <bool>
+Obj => TCircle($ADDRESS) Name='Círculo' <TObject>
+TShape(Obj).FName => 'Círculo' <AnsiString>
+Obj = Shape => True <bool>
+Assigned(Shape) => True <bool>
+GlobalShape.FName => 'Círculo' <AnsiString>
+Pointer(Shape) => $ADDRESS <char[13]>
+@Rec => $ADDRESS <char[13]>
+Shape.Scale => error: TShape has no member 'Scale'
+MakeCircle => error: Identifier not found: MakeCircle
+MakeCircle('x', 2) => error: Identifier not found: MakeCircle
+
+[BP_METHOD] Scale
+  Factor: Double = 2
+  OldRadius: Double = 2.5
+  Self: TCircle = TCircle($ADDRESS) Name='Círculo'
+    FRadius: Double = 2.5
+    FNext: TCircle = TCircle($ADDRESS) Name='próximo'
+    FName: AnsiString = 'Círculo'
+    FColor: TColor = clBlue
+    FTag: Int64 = 9223372036854775807
+    FOrigin: TPointRec = (X: 10; Y: 20; Name: 'origem')
+    (TInterfacedObject): char[1] =  
+Self => TCircle($ADDRESS) Name='Círculo' <TCircle>
+self => TCircle($ADDRESS) Name='Círculo' <TCircle>
+Self.FName => 'Círculo' <AnsiString>
+FName => 'Círculo' <AnsiString>
+FRadius => 2.5 <Double>
+Radius => 2.5 <Double>
+Name => 'Círculo' <AnsiString>
+Factor => 2 <Double>
+OldRadius => 2.5 <Double>
+Tag => 9223372036854775807 <Int64>
+Area => error: Identifier not found: Area
+Description => error: Identifier not found: Description
+ClassName => 'TCircle' <char[9]>
+InstanceCount => 4 <LongInt>
+FOrigin.X => 10 <LongInt>
+Self.FRadius * 2 => 5 <char[1]>
+GlobalText => 'texto global' <AnsiString>
+
+[BP_NESTED] Inner
+  X: LongInt = 5
+  InnerLocal: LongInt = 47
+  Param: LongInt = 21
+  OuterLocal: LongInt = 42
+  OuterText: AnsiString = 'outer47'
+X => 5 <LongInt>
+InnerLocal => 47 <LongInt>
+OuterLocal => 42 <LongInt>
+OuterText => 'outer47' <AnsiString>
+Param => 21 <LongInt>
+Result => '' <AnsiString>
+N => 0 <LongInt>
+
+[BP_RESULT] OuterProc
+  $result: AnsiString = 'outer47'
+  Param: LongInt = 21
+  OUTERPROC: AnsiString = 'outer47'
+  RESULT: AnsiString = 'outer47'
+  OuterLocal: LongInt = 42
+  OuterText: AnsiString = 'outer47'
+Result => 'outer47' <AnsiString>
+OuterProc => 'outer47' <AnsiString>
+OuterLocal => 42 <LongInt>
+Param => 21 <LongInt>
+result => 'outer47' <AnsiString>
+
+[BP_VARPARAMS] VarParams
+  A: LongInt = 11
+  B: AnsiString = 'saída'
+  C: TPointRec = (X: 3; Y: 0; Name: '')
+    X: LongInt = 3
+    Y: LongInt = 0
+    Name: AnsiString = ''
+  D: TShape = TCircle($ADDRESS) Name='param'
+    FRadius: Double = 1
+    FNext: TCircle = nil
+    FName: AnsiString = 'param'
+    FColor: TColor = clBlue
+    FTag: Int64 = 9223372036854775807
+    FOrigin: TPointRec = (X: 10; Y: 20; Name: 'origem')
+    (TInterfacedObject): char[1] =  
+A => 11 <LongInt>
+B => 'saída' <AnsiString>
+C => (X: 3; Y: 0; Name: '') <TPointRec>
+C.X => 3 <LongInt>
+D => TCircle($ADDRESS) Name='param' <TShape>
+D.Name => 'param' <AnsiString>
+A + 1 => 12 <char[2]>
+
+[BP_EXCEPT] TestExceptions
+  E2: EMyError = nil
+  E: Exception = Exception($ADDRESS): 'Falha número 1'
+    (Exception): char[1] =  
+E => Exception($ADDRESS): 'Falha número 1' <Exception>
+E.Message => 'Falha número 1' <AnsiString>
+E.ClassName => 'Exception' <char[11]>

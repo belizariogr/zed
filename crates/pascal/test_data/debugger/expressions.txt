@@ -1,0 +1,238 @@
+[BP_STRINGS]
+AnsiS
+ansis
+ANSIS
+AnsiS[1]
+AnsiS[5]
+AnsiS + 'x'
+AnsiS = 'raw'
+RawS = 'raw'
+Length(AnsiS)
+LongS
+UniS
+WideS[1]
+ShortS
+ShortS[1]
+ShortS = 'curta'
+PC
+PC[1]
+PC^
+Ch = 'x'
+Ord(Ch)
+Copy(AnsiS,1,3)
+UpperCase(RawS)
+@AnsiS
+Greeting
+MaxItems
+TypedConst
+TypedConst[1]
+GlobalText
+ShapesUnit.GlobalText
+Chr(65)
+CharArr
+EmptyS
+EmptyS = ''
+Pos('l', AnsiS)
+
+[BP_ARRAYS]
+Dyn
+Dyn[2]
+High(Dyn)
+Length(Dyn)
+Dyn2
+Dyn2[1][2]
+Dyn2[1,2]
+DynStr[1]
+DynRec[1]
+DynRec[1].X
+DynRec[1].Name
+DynObj[0].FName
+DynObj[0].Name
+Stat[2]
+Matrix[2,1]
+Matrix[2][1]
+EnumArr[clGreen]
+EnumArr
+Open
+Open[1]
+Open[2]
+High(Open)
+Strs[1]
+Mixed[1]
+Low(Stat)
+Bytes[2]
+I div 4
+I mod 4
+I shl 2
+I and 3
+I or 9
+not I
+I > 3
+(I > 3) and (I < 9)
+(I > 3) or (I = 2)
+I <> 6
+I = 6
+$FF
+I / 4
+-I
+I xor 1
+1.5 * 2
+SizeOf(Matrix)
+
+[BP_SCALARS]
+B
+B = True
+not B
+LB
+Col
+Col = clGreen
+Ord(Col)
+clBlue
+TColor(2)
+TColor.clBlue
+Cols
+clRed in Cols
+clGreen in Cols
+[clRed]
+Cols + [clGreen]
+P
+P = nil
+nil
+PI^
+PInteger(P)^
+Integer(P^)
+G
+V
+VI
+VA
+Cur
+DT
+E
+Q
+Integer(Col)
+Byte(I)
+Trunc(D)
+Round(D)
+Abs(I)
+D * 2
+I64 + 1
+Chars
+'a' in Chars
+R
+SizeOf(I)
+Assigned(P)
+Proc
+M
+
+[BP_OBJECTS]
+Shape
+Shape^
+Shape.FName
+Shape.Name
+Shape.fname
+Shape.Tag
+Shape.Description
+Shape.Area
+Shape.Area()
+Circle.Radius
+Circle.FNext.FName
+Circle.Next.Name
+TCircle(Shape)
+TCircle(Shape).FRadius
+TCircle(Shape).Radius
+Shape is TCircle
+(Shape as TCircle).FRadius
+Shape.ClassName
+NilShape
+NilShape = nil
+NilShape.FName
+Intf
+Intf.Area
+SL
+SL.Count
+SL[0]
+SL.Strings[0]
+SL.Text
+L[0]
+Shapes[0]
+Shapes.Count
+Ints[1]
+Map['a']
+Dict['c1']
+Rec
+Rec.Name
+PRec^
+PRec^.Name
+PRec.Name
+VRec
+Adv.Value
+Adv.Doubled
+Box.Item
+Box.FItem
+Cls
+Cls.ClassName
+TShape.InstanceCount
+Shape.InstanceCount
+Shape.FOrigin.X
+Shape.Color
+Shape.Color = clBlue
+Obj
+TShape(Obj).FName
+Obj = Shape
+Assigned(Shape)
+GlobalShape.FName
+Pointer(Shape)
+@Rec
+Shape.Scale
+MakeCircle
+MakeCircle('x', 2)
+
+[BP_NESTED]
+X
+InnerLocal
+OuterLocal
+OuterText
+Param
+Result
+N
+
+[BP_RESULT]
+Result
+OuterProc
+OuterLocal
+Param
+result
+
+[BP_VARPARAMS]
+A
+B
+C
+C.X
+D
+D.Name
+A + 1
+
+[BP_EXCEPT]
+E
+E.Message
+E.ClassName
+
+[BP_METHOD]
+Self
+self
+Self.FName
+FName
+FRadius
+Radius
+Name
+Factor
+OldRadius
+Tag
+Area
+Description
+ClassName
+InstanceCount
+FOrigin.X
+Self.FRadius * 2
+GlobalText
+

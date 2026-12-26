@@ -711,6 +711,14 @@ impl DapStore {
             format!(": {}", value)
         }
 
+        // Debug information often has the names of Pascal in upper case.
+        let ignores_case = snapshot
+            .language()
+            .is_some_and(|language| language.name().as_ref() == "Pascal");
+        let is_same_name = move |name: &str, other: &str| {
+            name == other || (ignores_case && name.eq_ignore_ascii_case(other))
+        };
+
         cx.spawn(async move |_, cx| {
             let mut inlay_hints = Vec::with_capacity(inline_value_locations.len());
             for inline_value_location in inline_value_locations.iter() {
@@ -722,18 +730,23 @@ impl DapStore {
 
                 match inline_value_location.lookup {
                     VariableLookupKind::Variable => {
-                        let variable_search =
-                            if inline_value_location.scope
-                                == dap::inline_value::VariableScope::Local
-                            {
-                                local_variables.iter().chain(global_variables.iter()).find(
-                                    |variable| variable.name == inline_value_location.variable_name,
-                                )
-                            } else {
-                                global_variables.iter().find(|variable| {
-                                    variable.name == inline_value_location.variable_name
+                        let variable_search = if inline_value_location.scope
+                            == dap::inline_value::VariableScope::Local
+                        {
+                            local_variables
+                                .iter()
+                                .chain(global_variables.iter())
+                                .find(|variable| {
+                                    is_same_name(
+                                        &variable.name,
+                                        &inline_value_location.variable_name,
+                                    )
                                 })
-                            };
+                        } else {
+                            global_variables.iter().find(|variable| {
+                                is_same_name(&variable.name, &inline_value_location.variable_name)
+                            })
+                        };
 
                         let Some(variable) = variable_search else {
                             continue;

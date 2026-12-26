@@ -1,0 +1,109 @@
+================================================================================
+Branches that hold a part of a construct
+================================================================================
+
+procedure Foo;
+begin
+  {$IFDEF UNIX}
+  if A then begin
+  {$ELSE}
+  if B then begin
+  {$ENDIF}
+    Run;
+  end;
+end;
+
+--------------------------------------------------------------------------------
+
+(root
+  (defProc
+    (declProc
+      (kProcedure)
+      (identifier))
+    (block
+      (kBegin)
+      (pp)
+      (if
+        (kIf)
+        (identifier)
+        (kThen)
+        (block
+          (kBegin)
+          (pp)
+          (ppInactive)
+          (pp)
+          (statement
+            (identifier))
+          (kEnd)))
+      (kEnd))))
+
+================================================================================
+The same symbol gives the same branch
+================================================================================
+
+{$IFDEF X} type {$ENDIF}
+{$IFNDEF X} not pascal {$ELSE} A = B; {$ENDIF}
+{$UNDEF X}
+{$IFDEF X} not pascal {$ENDIF}
+
+--------------------------------------------------------------------------------
+
+(root
+  (pp)
+  (declTypes
+    (kType)
+    (pp)
+    (pp)
+    (ppInactive)
+    (pp)
+    (declType
+      (identifier)
+      (kEq)
+      (typeref
+        (identifier))))
+  (pp)
+  (pp)
+  (pp)
+  (ppInactive)
+  (pp))
+
+================================================================================
+Expressions
+================================================================================
+
+{$IF defined(FPC) and not defined(CIL)}
+var A: B;
+{$ELSEIF defined(X)}
+not pascal
+{$IFEND}
+
+--------------------------------------------------------------------------------
+
+(root
+  (pp)
+  (declVars
+    (kVar)
+    (declVar
+      (identifier)
+      (typeref
+        (identifier))))
+  (pp)
+  (ppInactive)
+  (pp))
+
+================================================================================
+Included value
+================================================================================
+
+const
+  Version = {$I version.inc};
+
+--------------------------------------------------------------------------------
+
+(root
+  (declConsts
+    (kConst)
+    (declConst
+      (identifier)
+      (kEq)
+      (pp))))
