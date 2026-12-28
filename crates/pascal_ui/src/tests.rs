@@ -600,7 +600,6 @@ fn test_indication() {
             Lazarus 4.2: /opt/lazarus
             Free Pascal 3.2.2: /opt/fpc/bin/fpc"}
     );
-    assert!(!indication.is_lazarus_missing);
     assert!(!indication.has_problems);
 
     let without_active = ProjectsReport {
@@ -614,7 +613,8 @@ fn test_indication() {
     };
     assert_eq!(labelled(&without_projects), None);
 
-    let mut without_lazarus = ProjectsReport {
+    // Those who have not installed anything are not bothered with it.
+    let without_toolchain = ProjectsReport {
         toolchain: ReportedToolchain {
             lazarus_directory: None,
             lazarus_version: None,
@@ -623,21 +623,23 @@ fn test_indication() {
             fpc_source_directory: None,
             delphi_directory: None,
         },
+        ..report()
+    };
+    let indication = Indication::new(&without_toolchain).unwrap();
+    assert_eq!(indication.label, "app · Debug");
+    assert_eq!(indication.details, "/work/app.lpi\nTarget: x86_64-linux");
+    assert!(!indication.has_problems);
+
+    let with_problem = ProjectsReport {
         problems: vec![ReportedProblem {
-            message: "Lazarus was not found.".into(),
+            message: "The folder does not exist.".into(),
             setting: Some("lazarus_directory".into()),
         }],
         ..report()
     };
-    let indication = Indication::new(&without_lazarus).unwrap();
-    assert_eq!(indication.label, "Lazarus not found");
-    assert!(indication.is_lazarus_missing);
+    let indication = Indication::new(&with_problem).unwrap();
     assert!(indication.has_problems);
-    assert!(indication.details.contains("Lazarus was not found."));
-
-    // Delphi projects do not need it.
-    without_lazarus.active.as_mut().unwrap().kind = ReportedKind::Delphi;
-    assert_eq!(labelled(&without_lazarus), Some("app · Debug".into()));
+    assert!(indication.details.contains("The folder does not exist."));
 }
 
 #[gpui::test]

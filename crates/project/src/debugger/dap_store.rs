@@ -18,6 +18,7 @@ use async_trait::async_trait;
 use collections::HashMap;
 use dap::{
     DapRegistry, DebugRequest, EvaluateArgumentsContext, StackFrameId,
+    StartDebuggingRequestArgumentsRequest,
     adapters::{
         DapDelegate, DebugAdapterBinary, DebugAdapterName, DebugTaskDefinition, TcpArguments,
     },
@@ -596,11 +597,95 @@ impl DapStore {
                         )
                     })?
                     .await?;
+                let ended = this.update(cx, |this, cx| {
+                    this.end_replaced_sessions(&session, &binary, cx)
+                })?;
+                ended.await;
                 session
                     .update(cx, |session, cx| {
                         session.boot(binary, worktree, dap_store, cx)
                     })
                     .await
+            }
+        })
+    }
+
+    /// Ends the sessions which a scenario replaces, before anything of it is built. `None` when
+    /// there are none. What the adapter only knows after the build is up to
+    /// [`Self::end_replaced_sessions`].
+    pub fn end_sessions_replaced_by_scenario(
+        &mut self,
+        scenario: &DebugScenario,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<()>> {
+        if scenario
+            .config
+            .get("request")
+            .and_then(|kind| kind.as_str())
+            == Some("attach")
+        {
+            return None;
+        }
+        let replaces_all = DapRegistry::global(cx)
+            .adapter(&scenario.adapter)
+            .is_some_and(|adapter| adapter.replaces_previous_session(None));
+        let sessions: Vec<_> = self
+            .replaceable_sessions(cx)
+            .into_iter()
+            .filter(|session| {
+                replaces_all || session.read(cx).label().as_ref() == Some(&scenario.label)
+            })
+            .collect();
+        (!sessions.is_empty()).then(|| self.end_sessions(sessions, cx))
+    }
+
+    fn end_replaced_sessions(
+        &mut self,
+        new_session: &Entity<Session>,
+        binary: &DebugAdapterBinary,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let adapter_name = new_session.read(cx).adapter();
+        let is_launch =
+            binary.request_args.request == StartDebuggingRequestArgumentsRequest::Launch;
+        if !is_launch
+            || !DapRegistry::global(cx)
+                .adapter(&adapter_name)
+                .is_some_and(|adapter| adapter.replaces_previous_session(Some(binary)))
+        {
+            return Task::ready(());
+        }
+        let mut sessions = self.replaceable_sessions(cx);
+        sessions.retain(|session| session != new_session);
+        self.end_sessions(sessions, cx)
+    }
+
+    /// Programs the user has attached to were not started by a session and are left alone.
+    fn replaceable_sessions(&self, cx: &mut Context<Self>) -> Vec<Entity<Session>> {
+        let registry = DapRegistry::global(cx).clone();
+        self.sessions
+            .values()
+            .filter(|session| {
+                let session = session.read(cx);
+                !session.is_terminated()
+                    && !session.is_attached()
+                    && session.parent_session().is_none()
+                    && registry
+                        .adapter(&session.adapter())
+                        .is_some_and(|adapter| adapter.replaces_previous_session(session.binary()))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn end_sessions(&mut self, sessions: Vec<Entity<Session>>, cx: &mut Context<Self>) -> Task<()> {
+        let tasks: Vec<_> = sessions
+            .into_iter()
+            .map(|session| self.shutdown_session(session.read(cx).session_id(), cx))
+            .collect();
+        cx.background_spawn(async move {
+            for result in join_all(tasks).await {
+                result.log_err();
             }
         })
     }

@@ -29,7 +29,7 @@ use super::{
     },
     settings::{ServerSettings, SystemEnvironment},
     target::Target,
-    toolchain::{ProblemKind, Toolchain, ToolchainProblem, probe_compiler},
+    toolchain::{Toolchain, ToolchainProblem, probe_compiler},
 };
 
 const MAXIMUM_DEPTH: usize = 24;
@@ -437,17 +437,9 @@ impl ProjectModel {
         &self.installation.toolchain
     }
 
-    /// What the user should know about the toolchain. That RAD Studio is missing only matters to
-    /// those with projects for it.
-    pub fn toolchain_problems(&self) -> Vec<&ToolchainProblem> {
-        let has_delphi_project = self
-            .projects()
-            .any(|project| project.kind == ProjectKind::Delphi);
-        self.toolchain()
-            .problems
-            .iter()
-            .filter(|problem| has_delphi_project || problem.kind != ProblemKind::DelphiNotFound)
-            .collect()
+    /// What is wrong with the paths of the toolchain in the settings.
+    pub fn toolchain_problems(&self) -> &[ToolchainProblem] {
+        &self.toolchain().problems
     }
 
     /// Problems with the settings of projects.

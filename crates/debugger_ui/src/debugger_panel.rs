@@ -14,7 +14,7 @@ use crate::{
 use anyhow::{Context as _, Result, anyhow};
 use collections::IndexMap;
 use dap::adapters::DebugAdapterName;
-use dap::{DapRegistry, StartDebuggingRequestArguments};
+use dap::{DapLocator, DapRegistry, StartDebuggingRequestArguments};
 use dap::{client::SessionId, debugger_settings::DebuggerSettings};
 use editor::Editor;
 use feature_flags::{FeatureFlag, FeatureFlagAppExt as _, PresenceFlag, register_feature_flag};
@@ -25,7 +25,7 @@ use gpui::{
 };
 
 use itertools::Itertools as _;
-use language::Buffer;
+use language::{Buffer, Location};
 use project::debugger::session::{Session, SessionQuirks, SessionState, SessionStateEvent};
 use project::{DebugScenarioContext, Fs, ProjectPath, TaskSourceKind, WorktreeId};
 use project::{Project, debugger::session::ThreadStatus};
@@ -33,7 +33,7 @@ use project_panel::{ProjectPanel, project_panel_settings::ProjectPanelSettings};
 use rpc::proto::{self};
 use settings::Settings;
 use std::sync::Arc;
-use task::{DebugScenario, SharedTaskContext};
+use task::{BuildTaskDefinition, DebugScenario, SharedTaskContext, TaskContext, VariableName};
 use terminal_view::terminal_panel::TerminalPanel;
 
 use ui::{
@@ -251,6 +251,120 @@ impl DebugPanel {
     }
 
     pub fn start_session(
+        &mut self,
+        mut scenario: DebugScenario,
+        task_context: SharedTaskContext,
+        active_buffer: Option<Entity<Buffer>>,
+        worktree_id: Option<WorktreeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dap_store = self.project.read(cx).dap_store();
+        let ended_sessions = dap_store.update(cx, |dap_store, cx| {
+            dap_store.end_sessions_replaced_by_scenario(&scenario, cx)
+        });
+        let current_context = self.current_context(&scenario, &task_context, cx);
+        if ended_sessions.is_none() && current_context.is_none() {
+            self.start_session_in_context(
+                scenario,
+                task_context,
+                active_buffer,
+                worktree_id,
+                window,
+                cx,
+            );
+            return;
+        }
+        let workspace = self.workspace.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(ended_sessions) = ended_sessions {
+                ended_sessions.await;
+            }
+            let Some((locator, current_context)) = current_context else {
+                return this.update_in(cx, |this, window, cx| {
+                    this.start_session_in_context(
+                        scenario,
+                        task_context,
+                        active_buffer,
+                        worktree_id,
+                        window,
+                        cx,
+                    );
+                });
+            };
+            let current_context = match current_context.await {
+                Ok(current_context) => current_context,
+                Err(error) => {
+                    return workspace.update(cx, |workspace, cx| workspace.show_error(error, cx));
+                }
+            };
+            this.update_in(cx, |this, window, cx| {
+                let label =
+                    locator.label_in_context(&scenario.label, &task_context, &current_context);
+                if label != scenario.label {
+                    let task_store = this.project.read(cx).task_store();
+                    if let Some(inventory) = task_store.read(cx).task_inventory().cloned() {
+                        inventory.update(cx, |inventory, _| {
+                            inventory.forget_scenario(&scenario.label);
+                        });
+                    }
+                    scenario.label = label;
+                }
+                this.start_session_in_context(
+                    scenario,
+                    current_context.into(),
+                    active_buffer,
+                    worktree_id,
+                    window,
+                    cx,
+                );
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
+    /// Builds the context of a scenario again if its locator asks for it. `None` when the scenario
+    /// should run in the context it was created with.
+    fn current_context(
+        &self,
+        scenario: &DebugScenario,
+        task_context: &SharedTaskContext,
+        cx: &mut Context<Self>,
+    ) -> Option<(Arc<dyn DapLocator>, Task<Result<TaskContext>>)> {
+        let Some(BuildTaskDefinition::Template {
+            task_template,
+            locator_name: Some(locator_name),
+        }) = &scenario.build
+        else {
+            return None;
+        };
+        let locator = DapRegistry::global(cx).locators().remove(locator_name)?;
+        if !locator.needs_current_context(task_template) {
+            return None;
+        }
+        let file = task_context.task_variables.get(&VariableName::File)?;
+        let path = self.project.read(cx).find_project_path(file, cx)?;
+        let buffer = self
+            .project
+            .update(cx, |project, cx| project.open_buffer(path, cx));
+        let task_store = self.project.read(cx).task_store().clone();
+        let variables = task_context.task_variables.clone();
+        let context = cx.spawn(async move |_, cx| {
+            let buffer = buffer.await?;
+            let context = task_store.update(cx, |task_store, cx| {
+                let start = buffer.read(cx).anchor_before(0);
+                let location = Location {
+                    buffer,
+                    range: start..start,
+                };
+                task_store.task_context_for_location(variables, location, cx)
+            });
+            context.await?.context("the project has no tasks")
+        });
+        Some((locator, context))
+    }
+
+    fn start_session_in_context(
         &mut self,
         scenario: DebugScenario,
         task_context: SharedTaskContext,

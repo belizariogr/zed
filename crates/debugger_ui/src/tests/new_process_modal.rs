@@ -7,8 +7,8 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use task::{
-    DebugRequest, DebugScenario, LaunchRequest, SharedTaskContext, TaskContext, VariableName,
-    ZedDebugConfig,
+    BuildTaskDefinition, DebugRequest, DebugScenario, LaunchRequest, SharedTaskContext,
+    TaskContext, TaskTemplate, TaskVariables, VariableName, ZedDebugConfig,
 };
 use text::Point;
 use util::path;
@@ -541,5 +541,155 @@ async fn test_dap_adapter_config_conversion_and_validation(cx: &mut TestAppConte
         expected_adapters.is_empty(),
         "The following expected adapters were not found in the registry: {:?}",
         expected_adapters
+    );
+}
+
+struct CurrentContextLocator;
+
+#[async_trait::async_trait]
+impl dap::DapLocator for CurrentContextLocator {
+    fn name(&self) -> gpui::SharedString {
+        "current-context".into()
+    }
+
+    async fn create_scenario(
+        &self,
+        _: &TaskTemplate,
+        _: &str,
+        _: &dap::adapters::DebugAdapterName,
+    ) -> Option<DebugScenario> {
+        None
+    }
+
+    async fn run(
+        &self,
+        _: task::SpawnInTerminal,
+        _: BackgroundExecutor,
+    ) -> anyhow::Result<DebugRequest> {
+        anyhow::bail!("not expected to run")
+    }
+
+    fn needs_current_context(&self, _: &TaskTemplate) -> bool {
+        true
+    }
+
+    fn label_in_context(
+        &self,
+        _: &gpui::SharedString,
+        _: &TaskContext,
+        current: &TaskContext,
+    ) -> gpui::SharedString {
+        let mode = current.task_variables.get(&MODE_VARIABLE);
+        format!("Debug {}", mode.unwrap_or_default()).into()
+    }
+}
+
+const MODE_VARIABLE: VariableName = VariableName::Custom(std::borrow::Cow::Borrowed("MODE"));
+
+struct ModeProvider(Arc<parking_lot::Mutex<String>>);
+
+impl language::ContextProvider for ModeProvider {
+    fn build_context(
+        &self,
+        _: &TaskVariables,
+        _: language::ContextLocation<'_>,
+        _: Option<collections::HashMap<String, String>>,
+        _: Arc<dyn language::LanguageToolchainStore>,
+        _: &mut gpui::App,
+    ) -> gpui::Task<anyhow::Result<TaskVariables>> {
+        let mode = self.0.lock().clone();
+        gpui::Task::ready(Ok(TaskVariables::from_iter([(MODE_VARIABLE, mode)])))
+    }
+}
+
+#[gpui::test]
+async fn test_running_again_uses_the_current_context(
+    executor: BackgroundExecutor,
+    cx: &mut TestAppContext,
+) {
+    init_test(cx);
+    cx.update(|cx| DapRegistry::global(cx).add_locator(Arc::new(CurrentContextLocator)));
+
+    let fs = FakeFs::new(executor);
+    fs.insert_tree(path!("/project"), json!({ "main.mode": "" }))
+        .await;
+    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
+    let mode = Arc::new(parking_lot::Mutex::new("Release".to_owned()));
+    project.read_with(cx, |project, _| {
+        project.languages().add(Arc::new(
+            language::Language::new(
+                language::LanguageConfig {
+                    name: "Mode".into(),
+                    matcher: language::LanguageMatcher {
+                        path_suffixes: vec!["mode".into()],
+                        ..Default::default()
+                    }
+                    .into(),
+                    ..Default::default()
+                },
+                None,
+            )
+            .with_context_provider(Some(Arc::new(ModeProvider(mode.clone())))),
+        ));
+    });
+    let workspace = init_test_workspace(&project, cx).await;
+    let cx = &mut VisualTestContext::from_window(*workspace, cx);
+
+    let scenario = DebugScenario {
+        adapter: "fake-adapter".into(),
+        label: "Debug Release".into(),
+        build: Some(BuildTaskDefinition::Template {
+            // The session ends here, as the variable does not exist.
+            task_template: TaskTemplate {
+                label: "Build".to_owned(),
+                command: "$ZED_CUSTOM_MISSING".to_owned(),
+                ..TaskTemplate::default()
+            },
+            locator_name: Some("current-context".into()),
+        }),
+        config: json!({ "request": "launch" }),
+        tcp_connection: None,
+    };
+    let context = TaskContext {
+        task_variables: TaskVariables::from_iter([
+            (VariableName::File, path!("/project/main.mode").to_string()),
+            (MODE_VARIABLE, "Release".to_owned()),
+        ]),
+        ..TaskContext::default()
+    };
+    workspace
+        .update(cx, |multi, window, cx| {
+            multi.workspace().update(cx, |workspace, cx| {
+                workspace.start_debug_session(scenario, context.into(), None, None, window, cx);
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    let last_scenario = |cx: &mut VisualTestContext| {
+        project.read_with(cx, |project, cx| {
+            let inventory = project.task_store().read(cx).task_inventory().unwrap();
+            let (scenario, context) = inventory.read(cx).last_scheduled_scenario().unwrap();
+            let mode = context.task_context.task_variables.get(&MODE_VARIABLE);
+            (scenario.label.to_string(), mode.map(str::to_owned))
+        })
+    };
+    assert_eq!(
+        last_scenario(cx),
+        ("Debug Release".to_owned(), Some("Release".to_owned()))
+    );
+
+    *mode.lock() = "Debug".to_owned();
+    workspace
+        .update(cx, |multi, window, cx| {
+            multi.workspace().update(cx, |workspace, cx| {
+                NewProcessModal::show(workspace, window, NewProcessMode::Debug, None, cx);
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        last_scenario(cx),
+        ("Debug Debug".to_owned(), Some("Debug".to_owned()))
     );
 }

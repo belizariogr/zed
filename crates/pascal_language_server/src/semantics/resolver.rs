@@ -131,7 +131,21 @@ impl<'s, 'w> Resolver<'s, 'w> {
         }
         let is_certain = is_certain && self.is_scope_complete();
         if let Some(output) = &mut self.output {
-            output.unresolved.push(Unresolved { token, is_certain });
+            output.unresolved.push(Unresolved {
+                token,
+                is_certain,
+                is_unit: false,
+            });
+        }
+    }
+
+    pub fn record_missing_unit(&mut self, token: TokenIndex) {
+        if let Some(output) = &mut self.output {
+            output.unresolved.push(Unresolved {
+                token,
+                is_certain: false,
+                is_unit: true,
+            });
         }
     }
 
@@ -615,7 +629,12 @@ impl<'s, 'w> Resolver<'s, 'w> {
             Some(FoundType::Unit(path)) => return self.resolve_in_unit(path, first, rest),
             None => {
                 if !is_method_owner {
-                    self.record_unresolved(first.token, true);
+                    if first.name == "system" {
+                        // Every unit uses it, but its source may not be installed.
+                        self.record_missing_unit(first.token);
+                    } else {
+                        self.record_unresolved(first.token, true);
+                    }
                 }
                 return Type::Unknown;
             }
@@ -711,7 +730,7 @@ impl<'s, 'w> Resolver<'s, 'w> {
         }
         let Some(Some(unit)) = path.unit else {
             for token in tokens {
-                self.record_unresolved(token, false);
+                self.record_missing_unit(token);
             }
             return Type::Unknown;
         };

@@ -328,6 +328,10 @@ impl DebugAdapter for PascalDebugAdapter {
         Some(LanguageName::new_static(LANGUAGE_NAME))
     }
 
+    fn replaces_previous_session(&self, _: Option<&DebugAdapterBinary>) -> bool {
+        true
+    }
+
     async fn config_from_zed_format(&self, scenario: ZedDebugConfig) -> Result<DebugScenario> {
         let mut config = Map::new();
         let mut insert = |name: &str, value: Value| config.insert(name.to_owned(), value);
@@ -530,6 +534,12 @@ impl DebugAdapter for PascalAwareAdapter {
 
     fn prefer_thread_name(&self) -> bool {
         self.stock.prefer_thread_name()
+    }
+
+    fn replaces_previous_session(&self, binary: Option<&DebugAdapterBinary>) -> bool {
+        // Other programs than those of Pascal are started without the scripts.
+        self.stock.replaces_previous_session(binary)
+            || binary.is_some_and(|binary| binary.envs.contains_key(SCRIPT_OPTIONS_VARIABLE))
     }
 
     fn keep_session_on_last_child_exit(&self, config: &Value) -> bool {

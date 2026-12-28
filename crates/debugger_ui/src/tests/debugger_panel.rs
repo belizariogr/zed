@@ -3654,6 +3654,184 @@ async fn test_terminated_event_disconnects_without_terminating_debuggee(cx: &mut
     }
 }
 
+/// Replaces earlier sessions like the adapter of Pascal.
+struct ReplacingAdapter {
+    knows_before_launch: bool,
+}
+
+#[async_trait::async_trait(?Send)]
+impl dap::adapters::DebugAdapter for ReplacingAdapter {
+    fn name(&self) -> dap::adapters::DebugAdapterName {
+        if self.knows_before_launch {
+            "replacing".into()
+        } else {
+            "replacing-late".into()
+        }
+    }
+
+    fn replaces_previous_session(
+        &self,
+        binary: Option<&dap::adapters::DebugAdapterBinary>,
+    ) -> bool {
+        self.knows_before_launch || binary.is_some()
+    }
+
+    fn dap_schema(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+
+    async fn request_kind(
+        &self,
+        config: &serde_json::Value,
+    ) -> anyhow::Result<dap::StartDebuggingRequestArgumentsRequest> {
+        dap::adapters::FakeAdapter::new().request_kind(config).await
+    }
+
+    async fn config_from_zed_format(
+        &self,
+        scenario: task::ZedDebugConfig,
+    ) -> anyhow::Result<task::DebugScenario> {
+        dap::adapters::FakeAdapter::new()
+            .config_from_zed_format(scenario)
+            .await
+    }
+
+    async fn get_binary(
+        &self,
+        delegate: &Arc<dyn dap::adapters::DapDelegate>,
+        definition: &DebugTaskDefinition,
+        path: Option<std::path::PathBuf>,
+        arguments: Option<Vec<String>>,
+        environment: Option<collections::HashMap<String, String>>,
+        cx: &mut gpui::AsyncApp,
+    ) -> anyhow::Result<dap::adapters::DebugAdapterBinary> {
+        dap::adapters::FakeAdapter::new()
+            .get_binary(delegate, definition, path, arguments, environment, cx)
+            .await
+    }
+}
+
+#[gpui::test]
+async fn test_only_replacing_adapters_end_the_previous_session(cx: &mut TestAppContext) {
+    init_test(cx);
+    cx.update(|cx| {
+        for knows_before_launch in [true, false] {
+            dap::DapRegistry::global(cx).add_adapter(Arc::new(ReplacingAdapter {
+                knows_before_launch,
+            }));
+        }
+    });
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(path!("/project"), json!({"main.rs": ""}))
+        .await;
+    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
+    let workspace = init_test_workspace(&project, cx).await;
+    let cx = &mut VisualTestContext::from_window(*workspace, cx);
+
+    let terminations = Arc::new(AtomicUsize::new(0));
+    let start = |adapter: &str, label: &str, request: &str, cx: &mut VisualTestContext| {
+        let definition = DebugTaskDefinition {
+            adapter: gpui::SharedString::from(adapter.to_owned()).into(),
+            label: label.to_owned().into(),
+            config: json!({ "request": request }),
+            tcp_connection: None,
+        };
+        let terminations = terminations.clone();
+        start_debug_session_with(&workspace, cx, definition, move |client| {
+            client.on_request::<dap::requests::Initialize, _>(move |_, _| {
+                Ok(dap::Capabilities {
+                    supports_terminate_request: Some(true),
+                    ..Default::default()
+                })
+            });
+            client.on_request::<dap::requests::Attach, _>(|_, _| Ok(()));
+            let terminations = terminations.clone();
+            client.on_request::<Terminate, _>(move |_, _| {
+                terminations.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            });
+        })
+        .expect("debug session should start")
+    };
+    let is_running = |session: &Entity<project::debugger::session::Session>,
+                      cx: &mut VisualTestContext| {
+        session.read_with(cx, |session, _| !session.is_terminated())
+    };
+
+    let other = start("fake-adapter", "other", "launch", cx);
+    let same_other = start("fake-adapter", "other", "launch", cx);
+    let attached = start("replacing", "attached", "attach", cx);
+    assert!(is_running(&other, cx) && is_running(&same_other, cx));
+
+    let mut previous = start("replacing", "first", "launch", cx);
+    for (count, (adapter, label)) in [
+        ("replacing", "second"),
+        ("replacing-late", "third"),
+        ("replacing-late", "third"),
+        ("replacing", "fourth"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let current = start(adapter, label, "launch", cx);
+        assert!(!is_running(&previous, cx), "{label}");
+        assert!(is_running(&current, cx), "{label}");
+        assert_eq!(terminations.load(Ordering::SeqCst), count + 1);
+        previous = current;
+    }
+
+    for session in [&other, &same_other, &attached] {
+        assert!(is_running(session, cx));
+    }
+}
+
+#[gpui::test]
+async fn test_rerun_twice_leaves_one_session(cx: &mut TestAppContext) {
+    init_test(cx);
+    cx.update(|cx| {
+        dap::DapRegistry::global(cx).add_adapter(Arc::new(ReplacingAdapter {
+            knows_before_launch: true,
+        }));
+    });
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(path!("/project"), json!({"main.rs": ""}))
+        .await;
+    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
+    let workspace = init_test_workspace(&project, cx).await;
+    let cx = &mut VisualTestContext::from_window(*workspace, cx);
+
+    let definition = DebugTaskDefinition {
+        adapter: "replacing".into(),
+        label: "app".into(),
+        config: json!({ "request": "launch" }),
+        tcp_connection: None,
+    };
+    let session = start_debug_session_with(&workspace, cx, definition.clone(), |_| {})
+        .expect("debug session should start");
+    let running_state = active_debug_session_panel(workspace, cx)
+        .read_with(cx, |session, _| session.running_state().clone());
+    running_state.update_in(cx, |state, window, cx| {
+        let mut scenario = definition.to_scenario();
+        scenario.build = Some(task::BuildTaskDefinition::ByName("missing".into()));
+        state.scenario = Some(scenario);
+        state.scenario_context = Some(Default::default());
+        state.rerun_session(window, cx);
+        state.rerun_session(window, cx);
+    });
+    assert!(session.read_with(cx, |session, _| session.is_terminated()));
+    cx.run_until_parked();
+    let running = project.read_with(cx, |project, cx| {
+        project
+            .dap_store()
+            .read(cx)
+            .sessions()
+            .filter(|session| !session.read(cx).is_terminated())
+            .count()
+    });
+    // The build task does not exist, so neither of the two may have brought the old program back.
+    assert_eq!(running, 0);
+}
+
 #[gpui::test]
 async fn test_last_child_termination_allows_new_child_session(cx: &mut TestAppContext) {
     init_test(cx);

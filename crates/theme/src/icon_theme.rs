@@ -186,8 +186,8 @@ const FILE_SUFFIXES_BY_ICON_KEY: &[(&str, &[&str])] = &[
     (
         "pascal",
         &[
-            "dfm", "dpk", "dpr", "dproj", "lfm", "lpi", "lpk", "lpr", "pas", "pp", "DFM", "DPK",
-            "DPR", "PAS",
+            "dfm", "dpk", "dpr", "dproj", "inc", "lfm", "lpi", "lpk", "lpr", "pas", "pp", "DFM",
+            "DPK", "DPR", "INC", "PAS",
         ],
     ),
     ("php", &["php"]),

@@ -37,6 +37,9 @@ const fn custom(name: &'static str) -> VariableName {
 
 /// The absolute path of the active project.
 pub const PROJECT_VARIABLE: VariableName = custom("PASCAL_PROJECT");
+/// The project the user had selected, empty without one. Tells whether the selection has changed
+/// since the context was built.
+const SELECTED_PROJECT_VARIABLE: VariableName = custom("PASCAL_SELECTED_PROJECT");
 pub const PROJECT_NAME_VARIABLE: VariableName = custom("PASCAL_PROJECT_NAME");
 /// The name together with the build mode, when there is a choice.
 pub const PROJECT_LABEL_VARIABLE: VariableName = custom("PASCAL_PROJECT_LABEL");
@@ -44,7 +47,7 @@ pub const PROJECT_DIRECTORY_VARIABLE: VariableName = custom("PASCAL_PROJECT_DIRE
 pub const BUILD_MODE_VARIABLE: VariableName = custom("PASCAL_BUILD_MODE");
 pub const EXECUTABLE_VARIABLE: VariableName = custom("PASCAL_EXECUTABLE");
 /// Like [`PROJECT_LABEL_VARIABLE`] for the project which runs the tests of the file.
-const TEST_PROJECT_LABEL_VARIABLE: VariableName = custom("PASCAL_TEST_PROJECT_LABEL");
+pub(crate) const TEST_PROJECT_LABEL_VARIABLE: VariableName = custom("PASCAL_TEST_PROJECT_LABEL");
 /// `TClass.Method`
 const TEST_NAME_VARIABLE: VariableName = custom("PASCAL_TEST_NAME");
 
@@ -303,6 +306,20 @@ pub fn debug_build_task(template: &TaskTemplate) -> Option<TaskTemplate> {
     })
 }
 
+pub(crate) fn is_debug_build_task(template: &TaskTemplate) -> bool {
+    template.env.contains_key(LAUNCH_ENVIRONMENT_VARIABLE)
+}
+
+/// The labels of the tasks which name a project and can be debugged, always in the same order.
+pub(crate) fn task_labels(variables: &TaskVariables) -> impl Iterator<Item = Option<String>> {
+    [
+        ("Run", PROJECT_LABEL_VARIABLE),
+        ("Run all tests of", TEST_PROJECT_LABEL_VARIABLE),
+    ]
+    .map(|(action, variable)| Some(format!("{action} {}", variables.get(&variable)?)))
+    .into_iter()
+}
+
 /// The program to debug after the build task made by [`debug_build_task`].
 pub fn launch_command(task: &SpawnInTerminal) -> Result<CommandLine> {
     let launch = task
@@ -436,6 +453,24 @@ impl CachedModel {
 /// By worktree root. Every model has a lock of its own, so worktrees do not wait for each other.
 type ModelCache = Mutex<HashMap<Option<PathBuf>, Arc<Mutex<Option<CachedModel>>>>>;
 
+/// The projects of a context which is built again.
+struct PreviousProjects {
+    active: PathBuf,
+    selected: Option<PathBuf>,
+}
+
+impl PreviousProjects {
+    fn from_variables(variables: &TaskVariables) -> Option<Self> {
+        Some(Self {
+            active: variables.get(&PROJECT_VARIABLE)?.into(),
+            selected: variables
+                .get(&SELECTED_PROJECT_VARIABLE)
+                .filter(|file| !file.is_empty())
+                .map(PathBuf::from),
+        })
+    }
+}
+
 /// Everything a background thread needs to find out what can be done with a file.
 struct ContextRequest {
     file: PathBuf,
@@ -448,6 +483,7 @@ struct ContextRequest {
     is_program: bool,
     /// The class and the method.
     test: Option<(String, String)>,
+    previous: Option<PreviousProjects>,
 }
 
 impl ContextRequest {
@@ -475,6 +511,11 @@ impl ContextRequest {
 
         let mut variables = TaskVariables::default();
         let association = cached.model.associate(&self.file);
+        let selected = cached.model.selected_project();
+        variables.insert(
+            SELECTED_PROJECT_VARIABLE,
+            selected.map_or_else(String::new, |project| text(&project.file)),
+        );
         if let Some(project) = self.active_project(&cached.model, &association) {
             self.insert_project(&project, &cached.model, &mut variables)?;
         }
@@ -488,6 +529,15 @@ impl ContextRequest {
         model: &ProjectModel,
         association: &FileAssociation,
     ) -> Option<Arc<Project>> {
+        if let Some(previous) = &self.previous {
+            // Running something again keeps its project, unless the user has selected another one.
+            let selected = model
+                .selected_project()
+                .filter(|project| previous.selected.as_ref() != Some(&project.file));
+            if let Some(project) = selected.or_else(|| model.project(&previous.active)) {
+                return Some(project.clone());
+            }
+        }
         let project_of_program = || {
             association
                 .candidates
@@ -564,6 +614,12 @@ impl ContextRequest {
         Action::Rebuild.insert_command(&command(BuildAction::Rebuild), variables);
         match run_command(project) {
             Ok(launch) => Action::Run.insert_launch(&build, &launch, variables)?,
+            // Otherwise the program of the previous project would be started.
+            Err(error) if self.previous.is_some() => {
+                let error = error.context(format!("{} can not be started", project.name));
+                let command = failing_command(&error, project.directory());
+                Action::Build.insert_command(&command, variables);
+            }
             Err(error) => log::debug!("{} can not be started: {error:#}", project.name),
         }
         Ok(())
@@ -729,8 +785,14 @@ impl ContextProvider for PascalContextProvider {
         for (name, value) in project_env.iter().flatten() {
             system.set_variable(name, value);
         }
+        let file = PathBuf::from(file);
+        let previous = PreviousProjects::from_variables(variables);
+        let captured_test = variables
+            .get(&TEST_CLASS_CAPTURE)
+            .zip(variables.get(&TEST_METHOD_CAPTURE));
+        // The captures are not kept in a context.
+        let previous_test = || variables.get(&TEST_NAME_VARIABLE)?.rsplit_once('.');
         let request = ContextRequest {
-            file: PathBuf::from(file),
             worktree_root: location.worktree_root,
             settings: ServerSettings {
                 // Its answers have no effect on the commands.
@@ -740,11 +802,15 @@ impl ContextProvider for PascalContextProvider {
             system,
             state_directory: state_directory(),
             output_directory: paths::temp_dir().join("pascal"),
-            is_program: variables.get(&PROGRAM_CAPTURE).is_some(),
-            test: variables
-                .get(&TEST_CLASS_CAPTURE)
-                .zip(variables.get(&TEST_METHOD_CAPTURE))
+            is_program: variables.get(&PROGRAM_CAPTURE).is_some()
+                || previous
+                    .as_ref()
+                    .is_some_and(|previous| previous.active == file),
+            test: captured_test
+                .or_else(previous_test)
                 .map(|(class, method)| (class.to_owned(), method.to_owned())),
+            previous,
+            file,
         };
         let cache = self.cache.clone();
         cx.background_spawn(async move { request.variables(&cache) })
@@ -891,6 +957,7 @@ mod tests {
                 output_directory: self.path("output"),
                 is_program: false,
                 test: None,
+                previous: None,
             }
         }
 
@@ -983,6 +1050,62 @@ mod tests {
             ..fixture.request("loose/hello.pas")
         };
         assert!(fixture.labels(request).contains(&"Run hello".to_owned()));
+    }
+
+    #[test]
+    fn running_again_follows_the_selection() {
+        let fixture = Fixture::new();
+        let select = |project: &str, build_mode: Option<&str>| {
+            let project_file = fixture.root().join(project);
+            let mut selection = Selection {
+                project_file: Some(project_file.clone()),
+                ..Selection::default()
+            };
+            selection.choose(
+                &project_file,
+                StoredChoice {
+                    build_mode: build_mode.map(str::to_owned),
+                    target: None,
+                },
+            );
+            fixture.select(&selection);
+        };
+        let variables = |file: &str, is_program: bool, previous: Option<&TaskVariables>| {
+            ContextRequest {
+                is_program,
+                previous: previous.and_then(PreviousProjects::from_variables),
+                ..fixture.request(file)
+            }
+            .variables(&fixture.cache)
+            .unwrap()
+        };
+        let label = |variables: &TaskVariables| {
+            variables
+                .get(&PROJECT_LABEL_VARIABLE)
+                .map(str::to_owned)
+                .unwrap()
+        };
+
+        let first = variables("app/main.pas", false, None);
+        assert_eq!(label(&first), "app (Debug)");
+        select("app/app.lpi", Some("Release"));
+        let second = variables("app/main.pas", false, Some(&first));
+        assert_eq!(label(&second), "app (Release)");
+        let command = second.get(&Action::Build.command()).unwrap();
+        assert!(command.contains("--build-mode=Release"), "{command}");
+
+        // A program that was started by itself remains until another project is selected.
+        let hello = variables("loose/hello.pas", true, None);
+        assert_eq!(label(&hello), "hello");
+        let hello = variables("loose/hello.pas", true, Some(&hello));
+        assert_eq!(label(&hello), "hello");
+        select("tests/alltests.lpr", None);
+        let tests = variables("loose/hello.pas", true, Some(&hello));
+        assert_eq!(label(&tests), "alltests");
+        assert_eq!(
+            label(&variables("app/main.pas", false, Some(&second))),
+            "alltests"
+        );
     }
 
     #[test]

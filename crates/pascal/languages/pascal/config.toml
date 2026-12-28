@@ -7,9 +7,9 @@ path_suffixes = [
     "dpr", "Dpr", "DPR",
     "dpk", "Dpk", "DPK",
     "p", "P",
+    "inc", "Inc", "INC",
 ]
-# `.inc` is shared with other languages, so it is Pascal only when the file looks like Pascal.
-first_line_pattern = '(?i)^\s*\{.*-\*-.*\b(pascal|delphi)\b.*-\*-|^#!.*\binstantfpc\b|^\s*(?:\{\$|\{\s*[^"\s]|\(\*|unit\b|program\b|library\b|package\b|procedure\b|function\b|constructor\b|destructor\b|const\b|type\b|var\b|begin\b)'
+first_line_pattern = '(?i)^\s*\{.*-\*-.*\b(pascal|delphi)\b.*-\*-|^#!.*\binstantfpc\b'
 modeline_aliases = ["pascal", "delphi", "opascal", "objectpascal", "objpas", "fpc"]
 code_fence_block_name = "pascal"
 tab_size = 2

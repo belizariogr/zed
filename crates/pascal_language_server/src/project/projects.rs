@@ -429,10 +429,13 @@ impl ProjectLoader<'_> {
             })
             .collect();
         for name in &closure.missing {
-            problems.push(format!(
-                "The package {name} required by {} was not found.",
-                file_name(file)
-            ));
+            // Without Lazarus its own packages are missing in every project.
+            if toolchain.lazarus_directory.is_some() {
+                problems.push(format!(
+                    "The package {name} required by {} was not found.",
+                    file_name(file)
+                ));
+            }
             required_packages.push(RequiredPackage {
                 name: name.clone(),
                 file: None,
@@ -584,10 +587,12 @@ impl ProjectLoader<'_> {
             .collect();
         let mut problems = Vec::new();
         for name in &settings.missing_packages {
-            problems.push(format!(
-                "The package {name} required by {} was not found.",
-                package.name
-            ));
+            if installation.toolchain.lazarus_directory.is_some() {
+                problems.push(format!(
+                    "The package {name} required by {} was not found.",
+                    package.name
+                ));
+            }
             required_packages.push(RequiredPackage {
                 name: name.clone(),
                 file: None,

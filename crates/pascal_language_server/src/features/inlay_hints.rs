@@ -61,6 +61,14 @@ pub fn inlay_hints(
             let Some(decl) = tree.declarations.get(decl_id) else {
                 continue;
             };
+            let has_written_type = match &decl.kind {
+                DeclarationKind::Variable(variable) => variable.ty.is_some(),
+                DeclarationKind::Constant(constant) => constant.ty.is_some(),
+                _ => false,
+            };
+            if has_written_type {
+                continue;
+            }
             let Some(name_token) = tree.token(decl.name_token) else {
                 continue;
             };
@@ -350,5 +358,39 @@ end.
 
         let resolved = resolve_inlay_hint(fixture.workspace(), hints[0].clone()).unwrap();
         assert!(resolved.tooltip.is_some());
+    }
+
+    #[test]
+    fn type_hints_only_for_inferred_types() {
+        let source = "\
+unit Demo;
+{$mode delphi}
+interface
+type
+  EFailure = class
+  end;
+implementation
+procedure Run;
+begin
+  var Written: EFailure := nil;
+  var Inferred := Written;
+  try
+  except
+    on E: EFailure do
+      raise;
+  end;
+end;
+end.
+";
+        let fixture = Fixture::new(&[("Demo.pas", source)]);
+        let params = InlayHintParams {
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            text_document: TextDocumentIdentifier::new(fixture.files.uri("Demo.pas")),
+            range: Range::new(Position::new(0, 0), Position::new(20, 0)),
+        };
+        let hints = inlay_hints(fixture.workspace(), &params).unwrap();
+        assert_eq!(hints.len(), 1, "got {hints:?}");
+        assert_eq!(hints[0].position, Position::new(10, 14));
+        assert!(matches!(&hints[0].label, InlayHintLabel::String(text) if text == ": EFailure"));
     }
 }

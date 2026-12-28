@@ -176,14 +176,13 @@ pub fn projects_report(workspace: &Workspace, file: Option<&Path>) -> ProjectsRe
 /// What is wrong independent of the file the user looks at.
 pub fn problems_of_installation(workspace: &Workspace) -> Vec<ReportedProblem> {
     let model = workspace.model();
-    let toolchain_problems =
-        model
-            .toolchain_problems()
-            .into_iter()
-            .map(|problem| ReportedProblem {
-                message: problem.message.clone(),
-                setting: Some(problem.setting.to_owned()).filter(|setting| !setting.is_empty()),
-            });
+    let toolchain_problems = model
+        .toolchain_problems()
+        .iter()
+        .map(|problem| ReportedProblem {
+            message: problem.message.clone(),
+            setting: Some(problem.setting.to_owned()).filter(|setting| !setting.is_empty()),
+        });
     let other_problems = model.problems().into_iter().map(|message| ReportedProblem {
         message,
         setting: None,
@@ -247,7 +246,7 @@ mod tests {
             .map(|candidate| candidate.relative_path.as_str())
             .collect();
         assert_eq!(paths, ["two/second.lpi", "one/first.lpi"]);
-        assert!(!report.problems.is_empty());
+        assert_eq!(report.problems, []);
         assert_eq!(report.toolchain.lazarus_directory, None);
 
         let report = projects_report(&workspace.workspace, None);
