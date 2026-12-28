@@ -413,7 +413,9 @@ pub(crate) fn reload_toolchain(editor: &mut Editor, window: &mut Window, cx: &mu
                 workspace.show_toast(
                     Toast::new(
                         NotificationId::unique::<ToolchainReloaded>(),
-                        describe_toolchain(&report),
+                        describe_toolchain(&report).unwrap_or_else(|| {
+                            "Neither Lazarus nor Free Pascal nor Delphi was found.".to_owned()
+                        }),
                     )
                     .autohide(),
                     cx,
@@ -435,7 +437,8 @@ pub(crate) fn indicator(workspace: &Workspace, cx: &App) -> Option<Entity<Active
 }
 
 /// What was found, one line per tool.
-pub(crate) fn describe_toolchain(report: &ProjectsReport) -> String {
+/// `None` when nothing is installed.
+pub(crate) fn describe_toolchain(report: &ProjectsReport) -> Option<String> {
     let toolchain = &report.toolchain;
     let mut lines = Vec::new();
     let mut describe = |name: &str, version: Option<&str>, path: Option<&Path>| {
@@ -459,10 +462,7 @@ pub(crate) fn describe_toolchain(report: &ProjectsReport) -> String {
             .or(toolchain.fpc_source_directory.as_deref()),
     );
     describe("Delphi", None, toolchain.delphi_directory.as_deref());
-    if lines.is_empty() {
-        return "Neither Lazarus nor Free Pascal nor Delphi was found.".to_owned();
-    }
-    lines.join("\n")
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 pub(crate) struct CommandHint;

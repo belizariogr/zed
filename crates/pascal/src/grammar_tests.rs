@@ -80,30 +80,19 @@ fn test_file_names(cx: &mut App) {
         "project1.lpr",
         "Project1.dpr",
         "Package1.dpk",
+        "defines.inc",
+        "MACROS.INC",
     ] {
         assert!(
             registry.language_for_file_path(Path::new(path)).is_some(),
             "{path}"
         );
     }
-    for path in ["unit1.lfm", "defines.inc", "macros.inc"] {
-        assert!(
-            registry.language_for_file_path(Path::new(path)).is_none(),
-            "{path}"
-        );
-    }
-    let first_line = pascal()
-        .config()
-        .matcher
-        .first_line_pattern
-        .clone()
-        .expect("Pascal matches includes by their first line");
-    assert!(first_line.is_match("{$I defines.inc}"));
-    assert!(first_line.is_match("procedure Shared;"));
-    assert!(first_line.is_match("{ shared declarations }"));
-    assert!(!first_line.is_match("#include <stdio.h>"));
-    assert!(!first_line.is_match("{ \"name\": \"not pascal\" }"));
-    assert!(!first_line.is_match("{\n  \"foo\": 1\n}"));
+    assert!(
+        registry
+            .language_for_file_path(Path::new("unit1.lfm"))
+            .is_none()
+    );
 }
 
 /// Types `text` between `before` and `after` like the editor does: the line after enter gets its

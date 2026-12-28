@@ -46,7 +46,7 @@
     "style": ["preproc", "function.macro", "constant"]
   },
   {
-    // Unit names in `uses`, `requires` and `contains`.
+    // Unit names in `uses`, `requires` and `contains`, and in front of a dot.
     "token_type": "usedUnit",
     "style": ["keyword.control", "keyword"]
   },

@@ -10,10 +10,7 @@ use gpui::{
 use language::{Buffer, BufferEvent};
 use lsp::LanguageServerId;
 use pascal::SERVER_NAME;
-use pascal_language_server::{
-    features::projects::{ProjectsReport, ReportedKind},
-    server::capabilities::PROJECTS,
-};
+use pascal_language_server::{features::projects::ProjectsReport, server::capabilities::PROJECTS};
 use project::{LspStore, LspStoreEvent, Project, ProjectPath};
 use proto::update_language_server::Variant;
 use serde_json::json;
@@ -22,9 +19,9 @@ use util::ResultExt as _;
 use workspace::{HideStatusItem, StatusItemView, Workspace, item::ItemHandle};
 
 use crate::{
-    SelectLazarusDirectory, SelectProject,
+    SelectProject,
     commands::{ServerDocument, describe_toolchain},
-    is_pascal, lazarus_directory, project_selector,
+    is_pascal, project_selector,
 };
 
 /// How long a document has to be active until the server is asked, so that switching through tabs
@@ -55,26 +52,13 @@ struct ActiveBuffer {
 pub(crate) struct Indication {
     pub label: SharedString,
     pub details: SharedString,
-    pub is_lazarus_missing: bool,
     pub has_problems: bool,
 }
 
 impl Indication {
     /// `None` when there is nothing to tell and nothing to choose.
     pub fn new(report: &ProjectsReport) -> Option<Self> {
-        let toolchain = &report.toolchain;
-        let is_delphi = match &report.active {
-            Some(active) => active.kind == ReportedKind::Delphi,
-            None => toolchain.delphi_directory.is_some(),
-        };
-        let is_lazarus_missing = !is_delphi
-            && toolchain.lazarus_directory.is_none()
-            && toolchain.compiler.is_none()
-            && toolchain.fpc_source_directory.is_none();
-
-        let label = if is_lazarus_missing {
-            "Lazarus not found".to_owned()
-        } else if let Some(active) = &report.active {
+        let label = if let Some(active) = &report.active {
             if active.build_mode.is_empty() {
                 active.name.clone()
             } else {
@@ -91,9 +75,7 @@ impl Indication {
             details.push(active.project_file.display().to_string());
             details.push(format!("Target: {}", active.target));
         }
-        if !is_lazarus_missing {
-            details.push(describe_toolchain(report));
-        }
+        details.extend(describe_toolchain(report));
         details.extend(
             report
                 .problems
@@ -103,7 +85,6 @@ impl Indication {
         Some(Self {
             label: label.into(),
             details: details.join("\n").into(),
-            is_lazarus_missing,
             has_problems: !report.problems.is_empty(),
         })
     }
@@ -242,19 +223,13 @@ impl ActiveProjectIndicator {
     }
 
     fn click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_lazarus_missing = self
-            .indication
-            .as_ref()
-            .is_some_and(|indication| indication.is_lazarus_missing);
         let buffer = self
             .active_buffer
             .as_ref()
             .map(|active| active.buffer.clone());
         self.workspace
             .update(cx, |workspace, cx| {
-                if is_lazarus_missing {
-                    lazarus_directory::select(workspace, window, cx);
-                } else if let Some(buffer) = buffer {
+                if let Some(buffer) = buffer {
                     project_selector::toggle(workspace, buffer, window, cx);
                 }
             })
@@ -276,7 +251,6 @@ impl Render for ActiveProjectIndicator {
         let Some(indication) = &self.indication else {
             return div().hidden();
         };
-        let is_lazarus_missing = indication.is_lazarus_missing;
         let details = indication.details.clone();
         div().child(
             Button::new("pascal-project", indication.label.clone())
@@ -292,21 +266,12 @@ impl Render for ActiveProjectIndicator {
                 })
                 .on_click(cx.listener(|this, _, window, cx| this.click(window, cx)))
                 .tooltip(move |_, cx| {
-                    if is_lazarus_missing {
-                        Tooltip::with_meta(
-                            "Select Lazarus Directory",
-                            Some(&SelectLazarusDirectory),
-                            details.clone(),
-                            cx,
-                        )
-                    } else {
-                        Tooltip::with_meta(
-                            "Select Pascal Project",
-                            Some(&SelectProject),
-                            details.clone(),
-                            cx,
-                        )
-                    }
+                    Tooltip::with_meta(
+                        "Select Pascal Project",
+                        Some(&SelectProject),
+                        details.clone(),
+                        cx,
+                    )
                 }),
         )
     }

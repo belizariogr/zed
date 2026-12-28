@@ -11,11 +11,14 @@ use pascal_language_server::project::{
     tasks::{CommandLine, run_command},
 };
 use serde_json::{Value, json};
-use task::{BuildTaskDefinition, DebugScenario, LaunchRequest, SpawnInTerminal, TaskTemplate};
+use task::{
+    BuildTaskDefinition, DebugScenario, LaunchRequest, SpawnInTerminal, TaskContext, TaskTemplate,
+};
 
 use super::program::ProjectRequest;
 use crate::{
-    BUILD_MODE_VARIABLE, PROJECT_VARIABLE, debug_build_task, launch_command, state_directory,
+    BUILD_MODE_VARIABLE, PROJECT_VARIABLE, debug_build_task, is_debug_build_task, launch_command,
+    state_directory, task_labels,
 };
 
 /// Turns the tasks which run a Pascal program, and tasks which call `lazbuild` or `fpc`, into debug
@@ -92,6 +95,27 @@ impl DapLocator for PascalLocator {
             args: command.arguments,
             env: command.environment.into_iter().collect(),
         }))
+    }
+
+    fn needs_current_context(&self, build_task: &TaskTemplate) -> bool {
+        is_debug_build_task(build_task)
+    }
+
+    fn label_in_context(
+        &self,
+        label: &SharedString,
+        previous: &TaskContext,
+        current: &TaskContext,
+    ) -> SharedString {
+        task_labels(&previous.task_variables)
+            .zip(task_labels(&current.task_variables))
+            .find(|(previous, _)| {
+                previous
+                    .as_ref()
+                    .is_some_and(|previous| debug_label(previous) == label.as_ref())
+            })
+            .and_then(|(_, current)| Some(debug_label(&current?).into()))
+            .unwrap_or_else(|| label.clone())
     }
 }
 
@@ -210,7 +234,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::tasks::task_templates;
+    use crate::tasks::{PROJECT_LABEL_VARIABLE, TEST_PROJECT_LABEL_VARIABLE, task_templates};
 
     async fn scenario(template: &TaskTemplate, label: &str) -> Option<DebugScenario> {
         PascalLocator
@@ -232,6 +256,10 @@ mod tests {
             let Some(scenario) = scenario else {
                 continue;
             };
+            let Some(BuildTaskDefinition::Template { task_template, .. }) = &scenario.build else {
+                panic!("the scenario builds nothing");
+            };
+            assert!(PascalLocator.needs_current_context(task_template));
             assert_eq!(scenario.adapter, "Pascal");
             // Otherwise the configuration would be used without running the locator.
             assert_eq!(scenario.config.get("request"), None);
@@ -252,6 +280,7 @@ mod tests {
         };
         let build = template("lazbuild", &["--build-mode=Debug", "src/app.lpi"]);
         let scenario_of_build = scenario(&build, "Compile").await.unwrap();
+        assert!(!PascalLocator.needs_current_context(&build));
         assert_eq!(scenario_of_build.label, "Debug (Compile)");
         assert_eq!(scenario_of_build.config, Value::Null);
         for other in [
@@ -261,6 +290,34 @@ mod tests {
             template("", &[]),
         ] {
             assert_eq!(scenario(&other, "Compile").await, None);
+        }
+    }
+
+    #[test]
+    fn labels_of_scenarios_which_run_again() {
+        let context = |project: &str, tests: &str| TaskContext {
+            task_variables: [
+                (PROJECT_LABEL_VARIABLE, project.to_owned()),
+                (TEST_PROJECT_LABEL_VARIABLE, tests.to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+            ..TaskContext::default()
+        };
+        let previous = context("app (Release)", "alltests");
+        let current = context("app (Debug)", "moretests");
+        for (label, expected) in [
+            ("Debug app (Release)", "Debug app (Debug)"),
+            (
+                "Debug all tests of alltests",
+                "Debug all tests of moretests",
+            ),
+            ("Debug TMainTest.TestIt", "Debug TMainTest.TestIt"),
+        ] {
+            assert_eq!(
+                PascalLocator.label_in_context(&label.into(), &previous, &current),
+                expected
+            );
         }
     }
 

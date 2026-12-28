@@ -353,6 +353,12 @@ impl Inventory {
         }
     }
 
+    /// Removes a scenario which goes by another label now.
+    pub fn forget_scenario(&mut self, label: &str) {
+        self.last_scheduled_scenarios
+            .retain(|(scenario, _)| scenario.label != label);
+    }
+
     /// Returns the settings folder (e.g. `frontend/.vscode` for `frontend/.vscode/launch.json`)
     /// that defines the given debug scenario.
     pub fn debug_scenario_settings_directory(

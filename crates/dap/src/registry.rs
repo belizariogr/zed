@@ -5,7 +5,8 @@ use gpui::{App, BackgroundExecutor, Global, SharedString};
 use language::LanguageName;
 use parking_lot::RwLock;
 use task::{
-    AdapterSchema, AdapterSchemas, DebugRequest, DebugScenario, SpawnInTerminal, TaskTemplate,
+    AdapterSchema, AdapterSchemas, DebugRequest, DebugScenario, SpawnInTerminal, TaskContext,
+    TaskTemplate,
 };
 
 use crate::adapters::{DebugAdapter, DebugAdapterName};
@@ -28,6 +29,23 @@ pub trait DapLocator: Send + Sync {
         build_config: SpawnInTerminal,
         executor: BackgroundExecutor,
     ) -> Result<DebugRequest>;
+
+    /// Whether the build task made by this locator depends on something the user can change between
+    /// two runs, like the active project. The context of such a scenario is built again whenever a
+    /// session starts.
+    fn needs_current_context(&self, _build_task: &TaskTemplate) -> bool {
+        false
+    }
+
+    /// The label of a scenario after its context was built again.
+    fn label_in_context(
+        &self,
+        label: &SharedString,
+        _previous: &TaskContext,
+        _current: &TaskContext,
+    ) -> SharedString {
+        label.clone()
+    }
 }
 
 #[derive(Default)]

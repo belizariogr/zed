@@ -79,6 +79,8 @@ pub struct Unresolved {
     /// False when it may well be declared in something that is missing: a unit that was not found,
     /// an ancestor or the type in front of the dot. Do not report those as errors.
     pub is_certain: bool,
+    /// The name of a unit that was not found, in front of the dot.
+    pub is_unit: bool,
 }
 
 /// What is known about the tokens and expressions of a part of a unit.

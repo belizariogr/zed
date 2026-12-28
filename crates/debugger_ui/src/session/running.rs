@@ -2275,7 +2275,20 @@ impl RunningState {
     }
 
     pub fn rerun_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((scenario, context)) = self.scenario.take().zip(self.scenario_context.take())
+        let adapter = self.session.read(cx).adapter();
+        let replaces_previous_session =
+            DapRegistry::global(cx)
+                .adapter(&adapter)
+                .is_some_and(|adapter| {
+                    adapter.replaces_previous_session(self.session.read(cx).binary())
+                });
+        let scenario = if replaces_previous_session {
+            // A second click while the program is ending must not restart the ended session.
+            self.scenario.clone().zip(self.scenario_context.clone())
+        } else {
+            self.scenario.take().zip(self.scenario_context.take())
+        };
+        if let Some((scenario, context)) = scenario
             && scenario.build.is_some()
         {
             let DebugScenarioContext {

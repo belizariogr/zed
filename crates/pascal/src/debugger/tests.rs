@@ -429,9 +429,12 @@ async fn test_common_adapters_recognize_pascal(cx: &mut TestAppContext) {
         stock_config["pascal"] = false.into();
         let binary = session.start(adapter, stock_config, cx).await.unwrap();
         assert!(!is_pascal(&binary));
+        let registered = cx.update(|cx| DapRegistry::global(cx).adapter(adapter).unwrap());
+        assert!(!registered.replaces_previous_session(Some(&binary)));
 
         let binary = session.start(adapter, config(&program), cx).await.unwrap();
         assert!(is_pascal(&binary));
+        assert!(registered.replaces_previous_session(Some(&binary)));
         assert_eq!(
             binary.request_args.configuration["console"],
             "internalConsole"

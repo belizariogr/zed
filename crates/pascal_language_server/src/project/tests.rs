@@ -16,7 +16,7 @@ use super::{
     settings::{ServerSettings, SystemEnvironment},
     target::Target,
     tasks::{BuildAction, build_command, check_command, run_command},
-    toolchain::{ProblemKind, ToolchainProblem},
+    toolchain::ToolchainProblem,
 };
 use crate::syntax::{
     Name,
@@ -271,7 +271,7 @@ fn found(file: &str, origin: UnitOrigin) -> Option<(String, UnitOrigin)> {
 fn units_are_found_in_the_order_of_the_compiler() -> io::Result<()> {
     let fixture = Fixture::new(APPLICATION)?;
     let model = fixture.model();
-    assert_eq!(model.toolchain_problems(), Vec::<&ToolchainProblem>::new());
+    assert_eq!(model.toolchain_problems(), [] as [ToolchainProblem; 0]);
     let context = fixture.context(&model, "work/app/app.lpr");
     let resolve = |using_file: &str, name: &str| fixture.resolve(&context, using_file, name);
 
@@ -795,12 +795,7 @@ fn delphi_projects_are_understood_without_delphi() -> io::Result<()> {
         ("work/new place/uMoved.pas", "unit uMoved;"),
     ])?;
     let model = fixture.model();
-    let problems: Vec<ProblemKind> = model
-        .toolchain_problems()
-        .iter()
-        .map(|problem| problem.kind)
-        .collect();
-    assert_eq!(problems, [ProblemKind::DelphiNotFound]);
+    assert_eq!(model.toolchain_problems(), [] as [ToolchainProblem; 0]);
     let program = "work/desk/Desk.dpr";
     let association = model.associate(&fixture.path(program));
     assert_eq!(association.reason, AssociationReason::MainSource);

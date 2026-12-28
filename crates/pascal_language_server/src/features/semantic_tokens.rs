@@ -179,6 +179,23 @@ pub fn semantic_tokens(
             };
             push_range(&view, token.range(), token_type, modifiers, &mut output);
         }
+        for unresolved in &resolution.unresolved {
+            if !unresolved.is_unit || used_units.binary_search(&unresolved.token).is_ok() {
+                continue;
+            }
+            let Some(token) = tree.token(unresolved.token) else {
+                continue;
+            };
+            if token.file != view.file || token.start >= token.end || token.from_macro {
+                continue;
+            }
+            if let Some(ref wanted) = byte_range
+                && (token.end <= wanted.start || token.start >= wanted.end)
+            {
+                continue;
+            }
+            push_range(&view, token.range(), TYPE_USED_UNIT, 0, &mut output);
+        }
     }
 
     for token_index in used_units {
@@ -294,6 +311,8 @@ fn classify(
     }
 
     match definition {
+        // A unit in front of a dot is an import like in `uses`, unless it is this one.
+        Definition::Unit(unit) if unit != current_unit => (TYPE_USED_UNIT, modifiers),
         Definition::Unit(_) => (TYPE_NAMESPACE, modifiers),
         Definition::Builtin(builtin) => {
             modifiers |= MOD_DEFAULT_LIBRARY;
@@ -819,6 +838,73 @@ end.
                 .any(|name| name == "Classes" || name == "MissingUnit"),
             "used units are not namespaces"
         );
+    }
+
+    #[test]
+    fn units_in_front_of_a_dot_look_like_in_uses() {
+        let source = "\
+unit Demo;
+interface
+uses Known, Missing;
+var
+  Value: Known.TKnown;
+  Other: Missing.TOther;
+implementation
+procedure Run;
+begin
+  System.FindResource(1);
+  Known.Work;
+  Missing.Work;
+  Demo.Run;
+end;
+end.
+";
+        let known = "\
+unit Known;
+interface
+type
+  TKnown = Integer;
+procedure Work;
+implementation
+end.
+";
+        let system = "\
+unit System;
+interface
+procedure FindResource(Name: LongInt);
+implementation
+end.
+";
+        let with_system = [
+            ("Demo.pas", source),
+            ("Known.pas", known),
+            ("System.pas", system),
+        ];
+        for files in [&with_system[..], &with_system[..2]] {
+            let fixture = Fixture::new(files);
+            let tokens =
+                semantic_tokens(fixture.workspace(), &fixture.files.uri("Demo.pas"), None).unwrap();
+            let names = |token_type| {
+                tokens
+                    .iter()
+                    .filter(|token| token.token_type == token_type)
+                    .map(|token| format!("{}: {}", token.start.line, token_text(source, token)))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                names(TYPE_USED_UNIT),
+                [
+                    "2: Known",
+                    "2: Missing",
+                    "4: Known",
+                    "5: Missing",
+                    "9: System",
+                    "10: Known",
+                    "11: Missing"
+                ]
+            );
+            assert_eq!(names(TYPE_NAMESPACE), ["0: Demo", "12: Demo"]);
+        }
     }
 
     fn token_text(source: &str, token: &HighlightedToken) -> String {

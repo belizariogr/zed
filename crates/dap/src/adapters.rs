@@ -406,6 +406,12 @@ pub trait DebugAdapter: 'static + Send + Sync {
         false
     }
 
+    /// Whether a new session ends the running ones for which this is true as well. The binary is
+    /// not known before the session is running.
+    fn replaces_previous_session(&self, _binary: Option<&DebugAdapterBinary>) -> bool {
+        false
+    }
+
     fn keep_session_on_last_child_exit(&self, _config: &serde_json::Value) -> bool {
         false
     }

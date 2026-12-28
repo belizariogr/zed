@@ -536,7 +536,12 @@ impl<'s, 'w> Resolver<'s, 'w> {
             },
             Some(Found::Builtin(builtin)) => self.builtin_operand(builtin, token),
             None => {
-                self.record_unresolved(token, true);
+                if self.token_name(token) == "system" {
+                    // Every unit uses it, but its source may not be installed.
+                    self.record_missing_unit(token);
+                } else {
+                    self.record_unresolved(token, true);
+                }
                 Operand::unknown()
             }
         }
@@ -801,7 +806,7 @@ impl<'s, 'w> Resolver<'s, 'w> {
         }
         let Some(Some(unit)) = path.unit else {
             for token in tokens {
-                self.record_unresolved(token, false);
+                self.record_missing_unit(token);
             }
             self.record_unresolved(token, false);
             return Operand::unknown();

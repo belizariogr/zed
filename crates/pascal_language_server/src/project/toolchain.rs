@@ -35,21 +35,11 @@ use super::{
 /// Assumed when a compiler or its sources exist but do not tell their version.
 pub const DEFAULT_FPC_VERSION: u32 = 30202;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProblemKind {
-    /// A path in the settings is wrong. The search continued without it.
-    InvalidSetting,
-    LazarusNotFound,
-    CompilerNotFound,
-    FpcSourcesNotFound,
-    DelphiNotFound,
-}
-
-/// Something the user should know, in words to show as they are.
+/// A path in the settings that is wrong, in words to show as they are. The search continued without
+/// it. Tools which are merely not installed are no problem: many who open Pascal files do not have
+/// them, and RAD Studio does not even exist for most systems.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ToolchainProblem {
-    pub kind: ProblemKind,
     /// The key in [`ServerSettings`] that solves the problem.
     pub setting: &'static str,
     pub message: String,
@@ -113,7 +103,6 @@ impl Toolchain {
         discovery.find_target_and_version();
         discovery.find_sources();
         discovery.find_delphi();
-        discovery.report_missing_parts();
         discovery.result
     }
 
@@ -477,7 +466,6 @@ impl Discovery<'_> {
                 )
             };
             self.result.problems.push(ToolchainProblem {
-                kind: ProblemKind::InvalidSetting,
                 setting: name,
                 message,
             });
@@ -841,56 +829,6 @@ impl Discovery<'_> {
             }
         }
         self.result.delphi = candidates.iter().find_map(|path| locate_delphi(path));
-    }
-
-    fn report_missing_parts(&mut self) {
-        let mut report = |kind, setting, message: &str| {
-            let already_reported = self
-                .result
-                .problems
-                .iter()
-                .any(|problem| problem.setting == setting);
-            if !already_reported {
-                self.result.problems.push(ToolchainProblem {
-                    kind,
-                    setting,
-                    message: message.to_owned(),
-                });
-            }
-        };
-        if self.result.lazarus_directory.is_none() {
-            report(
-                ProblemKind::LazarusNotFound,
-                "lazarus_directory",
-                "Lazarus was not found, so the units of the LCL are unknown. Set \
-                 `lazarus_directory` to the folder which contains `lcl` and `lazbuild`.",
-            );
-        }
-        if self.result.compiler.is_none() {
-            report(
-                ProblemKind::CompilerNotFound,
-                "fpc_compiler",
-                "The Free Pascal compiler was not found. Set `fpc_compiler` to the path of `fpc`.",
-            );
-        }
-        if self.result.fpc_source_directory.is_none() {
-            report(
-                ProblemKind::FpcSourcesNotFound,
-                "fpc_source_directory",
-                "The sources of Free Pascal were not found, so units such as SysUtils and Classes \
-                 are unknown. Set `fpc_source_directory` to the folder which contains `rtl` and \
-                 `packages`.",
-            );
-        }
-        if self.result.delphi.is_none() {
-            report(
-                ProblemKind::DelphiNotFound,
-                "delphi_directory",
-                "RAD Studio was not found. The units of Delphi projects are resolved with those of \
-                 Free Pascal and Lazarus where they match. Set `delphi_directory` to use the \
-                 sources of RAD Studio.",
-            );
-        }
     }
 }
 
@@ -1430,7 +1368,7 @@ mod tests {
             .iter()
             .map(|problem| problem.message.as_str())
             .collect();
-        assert_eq!(messages.len(), 4, "{messages:#?}");
+        assert_eq!(messages.len(), 2, "{messages:#?}");
         assert!(messages.iter().any(|message| {
             message.contains("`lazarus_directory`") && message.contains("does not exist")
         }));
